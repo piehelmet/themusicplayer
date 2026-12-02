@@ -860,7 +860,7 @@ public class MainActivity extends Activity {
     private void loadLibrary() {
         allSongs.clear();
         allSongs.addAll(Library.exclude(Library.load(this), excludedFolders()));
-        cachedGenres = Library.genres(this);
+        cachedGenres = Library.genres(this, allSongs);
         buildGroupCounts();
         if (allSongs.isEmpty())
             toast("No music found. Add audio files or check excluded folders.");

@@ -2,6 +2,7 @@ package com.themusicplayer.app;
 
 import android.content.Context;
 import android.database.Cursor;
+import android.os.Build;
 import android.provider.MediaStore;
 
 import java.util.ArrayList;
@@ -18,9 +19,67 @@ import java.util.Set;
 /** Reads and organizes the device audio library through MediaStore. */
 public final class Library {
 
+    /** Ignore tiny clips: ringtones, notification blips and voice notes are usually short. */
+    private static final long MIN_TRACK_MS = 20_000L;
+
+    /** Folders that hold device sounds or recordings rather than music. */
+    private static final String[] NON_MUSIC_FOLDERS = {
+            "/ringtones/", "/notifications/", "/alarms/", "/ui/",
+            "/recordings/", "/recording/", "/record/", "/voice recorder/",
+            "/voicerecorder/", "/voice_recorder/", "/sound recorder/",
+            "/soundrecorder/", "/sound_recorder/", "/voice memos/",
+            "/voice recordings/", "/voice recording/", "/audio recordings/",
+            "/audio recording/", "/call recordings/", "/call recording/",
+            "/callrecorder/", "/call recorder/", "/callrecord/", "/call record/",
+            "/whatsapp voice notes/", "/whatsapp audio/", "/telegram voice/",
+            "/telegram audio/", "/podcasts/", "/audiobooks/", "/audio books/"
+    };
+
+    /** Filename prefixes used by voice recorders and messaging apps for spoken audio. */
+    private static final String[] NON_MUSIC_PREFIXES = {
+            "aud-", "ptt-", "audio_", "recording", "new recording",
+            "voice note", "voice_note", "voice memo", "voice_memo",
+            "voice recording", "voice_recording", "audio recording",
+            "audio_recording", "call recording", "call_recording",
+            "callrecording"
+    };
+
     private Library() {}
 
     public static List<Song> load(Context context) {
+        String base = MediaStore.Audio.Media.IS_MUSIC + " != 0 AND " +
+                MediaStore.Audio.Media.DURATION + " >= " + MIN_TRACK_MS;
+        StringBuilder selection = new StringBuilder(base)
+                .append(" AND (").append(MediaStore.Audio.Media.IS_RINGTONE)
+                .append(" IS NULL OR ").append(MediaStore.Audio.Media.IS_RINGTONE).append(" = 0)")
+                .append(" AND (").append(MediaStore.Audio.Media.IS_NOTIFICATION)
+                .append(" IS NULL OR ").append(MediaStore.Audio.Media.IS_NOTIFICATION).append(" = 0)")
+                .append(" AND (").append(MediaStore.Audio.Media.IS_ALARM)
+                .append(" IS NULL OR ").append(MediaStore.Audio.Media.IS_ALARM).append(" = 0)")
+                .append(" AND (").append(MediaStore.Audio.Media.IS_PODCAST)
+                .append(" IS NULL OR ").append(MediaStore.Audio.Media.IS_PODCAST).append(" = 0)");
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            selection.append(" AND (").append(MediaStore.Audio.Media.IS_AUDIOBOOK)
+                    .append(" IS NULL OR ").append(MediaStore.Audio.Media.IS_AUDIOBOOK).append(" = 0)");
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            selection.append(" AND (").append(MediaStore.Audio.Media.IS_RECORDING)
+                    .append(" IS NULL OR ").append(MediaStore.Audio.Media.IS_RECORDING).append(" = 0)");
+        }
+        try {
+            return query(context, selection.toString());
+        } catch (Exception ignored) {
+            // Some OEM MediaStore providers reject newer flag columns; fall back to
+            // the essential filter so the library still loads.
+            try {
+                return query(context, base);
+            } catch (Exception alsoIgnored) {
+                return new ArrayList<>();
+            }
+        }
+    }
+
+    private static List<Song> query(Context context, String selection) {
         List<Song> out = new ArrayList<>();
         String[] projection = {
                 MediaStore.Audio.Media._ID,
@@ -30,8 +89,6 @@ public final class Library {
                 MediaStore.Audio.Media.DATA,
                 MediaStore.Audio.Media.DURATION
         };
-        String selection = MediaStore.Audio.Media.IS_MUSIC + " != 0 AND " +
-                MediaStore.Audio.Media.DURATION + " > 1000";
         try (Cursor c = context.getContentResolver().query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                 projection, selection, null, MediaStore.Audio.Media.TITLE + " ASC")) {
@@ -43,17 +100,30 @@ public final class Library {
             int iPath = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA);
             int iDur = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION);
             while (c.moveToNext()) {
+                String path = c.getString(iPath);
+                String title = c.getString(iTitle);
+                if (!looksLikeMusic(path, title)) continue;
                 out.add(new Song(
                         c.getLong(iId),
-                        c.getString(iTitle),
+                        title,
                         c.getString(iArtist),
                         c.getString(iAlbum),
-                        c.getString(iPath),
+                        path,
                         c.getLong(iDur)));
             }
-        } catch (Exception ignored) {
         }
         return out;
+    }
+
+    /** Rejects known device-sound / recording folders and recorder-style filenames. */
+    private static boolean looksLikeMusic(String path, String title) {
+        String p = path == null ? "" : path.replace('\\', '/').toLowerCase(Locale.ROOT);
+        if (p.isEmpty()) return true;
+        for (String folder : NON_MUSIC_FOLDERS) if (p.contains(folder)) return false;
+        int slash = p.lastIndexOf('/');
+        String name = slash >= 0 ? p.substring(slash + 1) : p;
+        for (String prefix : NON_MUSIC_PREFIXES) if (name.startsWith(prefix)) return false;
+        return true;
     }
 
     public enum Sort { TITLE, ARTIST, ALBUM, DURATION, FOLDER }
@@ -168,21 +238,39 @@ public final class Library {
         return out;
     }
 
-    public static List<String> genres(Context context) {
+    public static List<String> genres(Context context, List<Song> songs) {
         List<String> out = new ArrayList<>();
+        if (songs == null || songs.isEmpty()) return out;
+        Set<Long> ids = new HashSet<>();
+        for (Song s : songs) ids.add(s.id);
         try (Cursor c = context.getContentResolver().query(
                 MediaStore.Audio.Genres.EXTERNAL_CONTENT_URI,
-                new String[]{MediaStore.Audio.Genres.NAME}, null, null,
-                MediaStore.Audio.Genres.NAME + " ASC")) {
+                new String[]{MediaStore.Audio.Genres._ID, MediaStore.Audio.Genres.NAME},
+                null, null, MediaStore.Audio.Genres.NAME + " ASC")) {
             if (c == null) return out;
-            int i = c.getColumnIndexOrThrow(MediaStore.Audio.Genres.NAME);
+            int iId = c.getColumnIndexOrThrow(MediaStore.Audio.Genres._ID);
+            int iName = c.getColumnIndexOrThrow(MediaStore.Audio.Genres.NAME);
             while (c.moveToNext()) {
-                String name = c.getString(i);
-                if (name != null && !name.trim().isEmpty()) out.add(name);
+                String name = c.getString(iName);
+                if (name == null || name.trim().isEmpty()) continue;
+                if (genreHasSongs(context, c.getLong(iId), ids)) out.add(name);
             }
         } catch (Exception ignored) {
         }
         return out;
+    }
+
+    /** Keeps the genre picker free of genres whose only tracks were filtered out. */
+    private static boolean genreHasSongs(Context context, long genreId, Set<Long> ids) {
+        android.net.Uri uri = MediaStore.Audio.Genres.Members.getContentUri("external", genreId);
+        try (Cursor m = context.getContentResolver().query(uri,
+                new String[]{MediaStore.Audio.Media._ID}, null, null, null)) {
+            if (m == null) return false;
+            int i = m.getColumnIndexOrThrow(MediaStore.Audio.Media._ID);
+            while (m.moveToNext()) if (ids.contains(m.getLong(i))) return true;
+        } catch (Exception ignored) {
+        }
+        return false;
     }
 
     public static List<Song> inGenre(Context context, List<Song> all, String genre) {

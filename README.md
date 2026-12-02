@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 21 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v5.7** (latest) — opening the app restores the queue/position without auto-playing; playback pauses when another audio source takes focus and resumes after transient/short interruptions end
+- **v5.8** (latest) — fixes the restored session starting playback by itself, pauses more reliably when another app takes audio focus, and filters ringtones, voice notes and other non-music recordings out of the library
+- **v5.7** — opening the app restores the queue/position without auto-playing; playback pauses when another audio source takes focus and resumes after transient/short interruptions end
 - **v5.6** — Sound panel readability and 3D sliders; presets now refresh band levels and dB labels live, and manual band edits clear the preset highlight
 - **v5.5** — new iOS-inspired **Glass** theme, top-lit frosted panels and a redesigned Sound panel with preset chips and accent-tinted sliders
 - **v5.4** — peak-aware ReplayGain boost, equal-power crossfade, bass and loudness controls
@@ -70,6 +71,7 @@ were rebuilt from their tagged commits and are debug-signed with the same key. T
 - Sorting uses natural per-tab modes (Album for Albums, Artist for Artists, saved Order for Playlists)
 - Playlists: create, rename, delete, add songs, save current queue, export/import via SAF file picker
 - Hide folders from the library
+- Ringtones, alarms, notifications, podcasts, audiobooks and recorder/voice-note files are excluded from library lists automatically
 - Synchronized `.lrc` / `.txt` lyrics with a full lyric pane
 - Tag editor for title / artist / album (where the OS permits MediaStore updates)
 - Home-screen widget with title, artist and transport controls
