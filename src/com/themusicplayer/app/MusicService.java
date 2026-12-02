@@ -10,6 +10,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.MediaPlayer;
 import android.media.audiofx.BassBoost;
@@ -79,6 +81,56 @@ public class MusicService extends Service {
     private int bassStrength = 0;      // 0..1000, 0 = off
     private int loudnessMb = 0;        // 0..1200 millibels, 0 = off
     private boolean replayGainAlbum = false;
+
+    private AudioManager audioManager;
+    private AudioFocusRequest focusRequest;
+    private AudioFocusRequest resumeFocusRequest;
+    private boolean focusRequested;
+    private boolean focusGranted;
+    private boolean resumeOnFocusGain;
+    private boolean resumeWatcherRequested;
+
+    /** Lose focus to another source: pause, then resume only if we had been playing. */
+    private final AudioManager.OnAudioFocusChangeListener focusListener =
+            new AudioManager.OnAudioFocusChangeListener() {
+                @Override public void onAudioFocusChange(int change) {
+                    if (change == AudioManager.AUDIOFOCUS_GAIN
+                            || change == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                            || change == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK) {
+                        focusGranted = true;
+                        abandonResumeWatcher();
+                        if (resumeOnFocusGain) {
+                            resumeOnFocusGain = false;
+                            play();
+                        }
+                    } else if (change == AudioManager.AUDIOFOCUS_LOSS
+                            || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                            || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                        focusGranted = false;
+                        if (isPlaying()) {
+                            pause();
+                            resumeOnFocusGain = true;
+                            if (change == AudioManager.AUDIOFOCUS_LOSS) requestResumeFocus();
+                        } else {
+                            resumeOnFocusGain = false;
+                            abandonResumeWatcher();
+                        }
+                    }
+                }
+            };
+
+    /** Older Android versions have no delayed focus, so poll until focus is free again. */
+    private final Runnable legacyResumeCheck = new Runnable() {
+        @Override public void run() {
+            if (!resumeOnFocusGain || Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) return;
+            if (requestFocus()) {
+                resumeOnFocusGain = false;
+                play();
+            } else {
+                handler.postDelayed(this, 2000);
+            }
+        }
+    };
 
     private PowerManager.WakeLock wakeLock;
     private final Random random = new Random();
@@ -185,6 +237,7 @@ public class MusicService extends Service {
             } catch (Exception ignored) {}
         }
 
+        audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         player = newPlayer();
         session = new MediaSession(this, "TheMusicPlayer");
         session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
@@ -204,7 +257,86 @@ public class MusicService extends Service {
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "themusicplayer:playback");
         createChannel();
         restoreState();
+        // Opening the app never starts playback; the restored queue stays paused.
+        resumeOnFocusGain = false;
+        updateState(PlaybackState.STATE_PAUSED);
         handler.post(tick);
+    }
+
+    /** Request media focus before playback; keep it while paused so a GAIN can resume us. */
+    private boolean requestFocus() {
+        if (audioManager == null) return true;
+        if (focusRequested && focusGranted) return true;
+        int result;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (focusRequest == null) {
+                focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                .build())
+                        .setOnAudioFocusChangeListener(focusListener)
+                        .build();
+            }
+            result = audioManager.requestAudioFocus(focusRequest);
+        } else {
+            result = audioManager.requestAudioFocus(focusListener,
+                    AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+        }
+        focusRequested = true;
+        focusGranted = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        return focusGranted;
+    }
+
+    private void abandonFocus() {
+        abandonResumeWatcher();
+        if (audioManager == null || !focusRequested) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null)
+            audioManager.abandonAudioFocusRequest(focusRequest);
+        else
+            audioManager.abandonAudioFocus(focusListener);
+        focusRequested = false;
+        focusGranted = false;
+        resumeOnFocusGain = false;
+    }
+
+    /** After a permanent focus loss, wait for the other source to finish before resuming. */
+    private void requestResumeFocus() {
+        handler.removeCallbacks(legacyResumeCheck);
+        if (audioManager == null) return;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            handler.postDelayed(legacyResumeCheck, 2000);
+            return;
+        }
+        if (resumeWatcherRequested) return;
+        if (resumeFocusRequest == null) {
+            resumeFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build())
+                    .setOnAudioFocusChangeListener(focusListener)
+                    .setAcceptsDelayedFocusGain(true)
+                    .build();
+        }
+        int result = audioManager.requestAudioFocus(resumeFocusRequest);
+        resumeWatcherRequested = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                || result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED;
+        if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            abandonResumeWatcher();
+            if (resumeOnFocusGain) {
+                resumeOnFocusGain = false;
+                play();
+            }
+        }
+    }
+
+    private void abandonResumeWatcher() {
+        handler.removeCallbacks(legacyResumeCheck);
+        if (audioManager == null || !resumeWatcherRequested) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && resumeFocusRequest != null)
+            audioManager.abandonAudioFocusRequest(resumeFocusRequest);
+        resumeWatcherRequested = false;
     }
 
     private MediaPlayer newPlayer() {
@@ -303,6 +435,12 @@ public class MusicService extends Service {
     private void playCurrent(boolean autoPlay) {
         cancelCrossfade();
         if (index < 0 || index >= queue.size()) return;
+        if (autoPlay) {
+            resumeOnFocusGain = false;
+            abandonResumeWatcher();
+            if (!requestFocus()) autoPlay = false;
+        }
+        final boolean shouldAutoPlay = autoPlay;
         Song song = queue.get(index);
         prepared = false;
         if (fx != null) { fx.release(); fx = null; }
@@ -327,7 +465,7 @@ public class MusicService extends Service {
                 }
                 pendingSeekMs = 0;
                 applyVolume();
-                if (autoPlay) {
+                if (shouldAutoPlay && focusGranted) {
                     mp.start();
                     session.setActive(true);
                     if (!wakeLock.isHeld()) wakeLock.acquire(10 * 60 * 1000L);
@@ -375,6 +513,10 @@ public class MusicService extends Service {
                     .build());
             Song incomingSong = queue.get(nextIndex);
             mp.setOnPreparedListener(p -> {
+                if (!focusGranted || !isPlaying()) {
+                    handler.post(this::cancelCrossfade);
+                    return;
+                }
                 incomingPrepared = true;
                 crossfading = true;
                 crossStart = System.currentTimeMillis();
@@ -393,6 +535,7 @@ public class MusicService extends Service {
 
     private void advanceCrossfade() {
         if (!crossfading || incoming == null || !incomingPrepared) return;
+        if (!focusGranted || !isPlaying()) { cancelCrossfade(); return; }
         float f = Math.max(0f, Math.min(1f,
                 (System.currentTimeMillis() - crossStart) / (float) fadeMs));
         float g1 = gain(current());
@@ -483,9 +626,12 @@ public class MusicService extends Service {
     public void toggle() { if (isPlaying()) pause(); else play(); }
 
     public void play() {
+        resumeOnFocusGain = false;
+        abandonResumeWatcher();
         if (index < 0 && !queue.isEmpty()) index = 0;
         if (index < 0) return;
         if (!isPlaying()) {
+            if (!requestFocus()) return;
             if (prepared) {
                 try {
                     applyVolume();
@@ -503,6 +649,8 @@ public class MusicService extends Service {
     }
 
     public void pause() {
+        resumeOnFocusGain = false;
+        abandonResumeWatcher();
         cancelCrossfade();
         try { if (player != null && player.isPlaying()) player.pause(); } catch (Exception ignored) {}
         updateState(PlaybackState.STATE_PAUSED);
@@ -868,6 +1016,7 @@ public class MusicService extends Service {
         if (fx != null) { fx.release(); fx = null; }
         if (incomingFx != null) { incomingFx.release(); incomingFx = null; }
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        abandonFocus();
         session.setActive(false);
         session.release();
         super.onDestroy();
