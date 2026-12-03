@@ -332,8 +332,13 @@ public class MusicService extends Service {
         MediaPlayer mp = new MediaPlayer();
         mp.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK);
         mp.setOnCompletionListener(p -> {
-            if (p == player && !crossfading) {
-                if (sleepFading) {
+            if (p == player) {
+                if (crossfading) {
+                    // The incoming track is already running; finish the handover even
+                    // if the fade tick ran late (slow device or a heavy decoder).
+                    if (incomingPrepared) finishCrossfade();
+                    else { cancelCrossfade(); next(true); }
+                } else if (sleepFading) {
                     fadeScale = 0f;
                     pause();
                 } else if (sleepAtTrackEnd) {

@@ -1044,6 +1044,8 @@ public class MainActivity extends Activity {
     private void rebuild() {
         viewSongs.clear();
         animatedRows.clear();
+        history.refresh();
+        historyVersion = history.version();
         updateSortLabel();
         String q = searchBox == null ? "" : searchBox.getText().toString();
 
@@ -2322,9 +2324,9 @@ public class MainActivity extends Activity {
 
     private void refresh() {
         if (service == null) return;
-        if ("History".equals(tab) && history.version() != historyVersion) {
+        if (history.refresh()) {
             historyVersion = history.version();
-            rebuild();
+            if ("History".equals(tab) || "Top".equals(tab)) rebuild();
         }
         Song s = service.current();
         boolean playing = service.isPlaying();

@@ -29,6 +29,7 @@ public final class History {
 
     private static final String PREFS = "tmp_history";
     private static final String KEY = "entries";
+    private static final String VERSION_KEY = "version";
 
     private final SharedPreferences prefs;
     private final Map<String, Entry> entries = new LinkedHashMap<>();
@@ -37,6 +38,7 @@ public final class History {
     public History(Context context) {
         prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         read();
+        version = prefs.getLong(VERSION_KEY, 0L);
     }
 
     private void read() {
@@ -81,8 +83,20 @@ public final class History {
             } catch (Exception ignored) {
             }
         }
-        version++;
-        prefs.edit().putString(KEY, arr.toString()).apply();
+        version = prefs.getLong(VERSION_KEY, 0L) + 1;
+        prefs.edit().putString(KEY, arr.toString()).putLong(VERSION_KEY, version).apply();
+    }
+
+    /**
+     * Re-reads the stored history when another component (such as the playback
+     * service) has written new play counts. Returns true when the data changed.
+     */
+    public boolean refresh() {
+        long stored = prefs.getLong(VERSION_KEY, 0L);
+        if (stored == version) return false;
+        read();
+        version = stored;
+        return true;
     }
 
     /** Called when a track actually starts (not when it is merely queued). */
