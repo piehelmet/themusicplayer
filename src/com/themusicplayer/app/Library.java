@@ -5,6 +5,7 @@ import android.database.Cursor;
 import android.os.Build;
 import android.provider.MediaStore;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -67,28 +68,36 @@ public final class Library {
                     .append(" IS NULL OR ").append(MediaStore.Audio.Media.IS_RECORDING).append(" = 0)");
         }
         try {
-            return query(context, selection.toString());
+            return query(context, selection.toString(), true);
         } catch (Exception ignored) {
             // Some OEM MediaStore providers reject newer flag columns; fall back to
-            // the essential filter so the library still loads.
+            // the essential filter and base projection so the library still loads.
             try {
-                return query(context, base);
+                return query(context, base, false);
             } catch (Exception alsoIgnored) {
                 return new ArrayList<>();
             }
         }
     }
 
-    private static List<Song> query(Context context, String selection) {
+    private static List<Song> query(Context context, String selection, boolean modernColumns) {
         List<Song> out = new ArrayList<>();
-        String[] projection = {
-                MediaStore.Audio.Media._ID,
-                MediaStore.Audio.Media.TITLE,
-                MediaStore.Audio.Media.ARTIST,
-                MediaStore.Audio.Media.ALBUM,
-                MediaStore.Audio.Media.DATA,
-                MediaStore.Audio.Media.DURATION
-        };
+        boolean modern = modernColumns && Build.VERSION.SDK_INT >= 30;
+        List<String> cols = new ArrayList<>();
+        cols.add(MediaStore.Audio.Media._ID);
+        cols.add(MediaStore.Audio.Media.TITLE);
+        cols.add(MediaStore.Audio.Media.ARTIST);
+        cols.add(MediaStore.Audio.Media.ALBUM);
+        cols.add(MediaStore.Audio.Media.DATA);
+        cols.add(MediaStore.Audio.Media.DURATION);
+        cols.add(MediaStore.Audio.Media.TRACK);
+        cols.add(MediaStore.Audio.Media.YEAR);
+        cols.add(MediaStore.Audio.Media.DATE_ADDED);
+        if (modern) {
+            cols.add(MediaStore.Audio.Media.ALBUM_ARTIST);
+            cols.add(MediaStore.Audio.Media.DISC_NUMBER);
+        }
+        String[] projection = cols.toArray(new String[0]);
         try (Cursor c = context.getContentResolver().query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                 projection, selection, null, MediaStore.Audio.Media.TITLE + " ASC")) {
@@ -99,20 +108,50 @@ public final class Library {
             int iAlbum = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM);
             int iPath = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA);
             int iDur = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION);
+            int iTrack = c.getColumnIndex(MediaStore.Audio.Media.TRACK);
+            int iYear = c.getColumnIndex(MediaStore.Audio.Media.YEAR);
+            int iAdded = c.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED);
+            int iAlbumArtist = modern ? c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST) : -1;
+            int iDisc = modern ? c.getColumnIndex(MediaStore.Audio.Media.DISC_NUMBER) : -1;
             while (c.moveToNext()) {
                 String path = c.getString(iPath);
                 String title = c.getString(iTitle);
                 if (!looksLikeMusic(path, title)) continue;
+                int rawTrack = intAt(c, iTrack);
+                int disc = intAt(c, iDisc);
+                int track = rawTrack;
+                // Older providers pack disc and track into TRACK as disc*1000+track.
+                if (!modern && rawTrack >= 1000) {
+                    disc = rawTrack / 1000;
+                    track = rawTrack % 1000;
+                }
+                long added = longAt(c, iAdded);
+                if (added > 0 && added < 100000000000L) added *= 1000L;
                 out.add(new Song(
                         c.getLong(iId),
                         title,
                         c.getString(iArtist),
                         c.getString(iAlbum),
+                        iAlbumArtist < 0 ? null : c.getString(iAlbumArtist),
                         path,
-                        c.getLong(iDur)));
+                        c.getLong(iDur),
+                        track,
+                        disc,
+                        intAt(c, iYear),
+                        added));
             }
         }
         return out;
+    }
+
+    private static int intAt(Cursor c, int index) {
+        if (index < 0) return 0;
+        try { return c.isNull(index) ? 0 : c.getInt(index); } catch (Exception e) { return 0; }
+    }
+
+    private static long longAt(Cursor c, int index) {
+        if (index < 0) return 0L;
+        try { return c.isNull(index) ? 0L : c.getLong(index); } catch (Exception e) { return 0L; }
     }
 
     /** Rejects known device-sound / recording folders and recorder-style filenames. */
@@ -126,7 +165,7 @@ public final class Library {
         return true;
     }
 
-    public enum Sort { TITLE, ARTIST, ALBUM, DURATION, FOLDER }
+    public enum Sort { TITLE, ARTIST, ALBUM, DURATION, FOLDER, YEAR, ADDED, TRACK }
 
     public static void sort(List<Song> songs, Sort sort, boolean ascending) {
         Comparator<Song> cmp = comparator(sort);
@@ -144,6 +183,15 @@ public final class Library {
             case ALBUM: return (a, b) -> compare(a.album, b.album);
             case DURATION: return (a, b) -> Long.compare(a.durationMs, b.durationMs);
             case FOLDER: return (a, b) -> compare(a.folder, b.folder);
+            case YEAR: return (a, b) -> Integer.compare(a.year, b.year);
+            case ADDED: return (a, b) -> Long.compare(a.dateAddedMs, b.dateAddedMs);
+            case TRACK: return (a, b) -> {
+                int d = Integer.compare(a.disc, b.disc);
+                if (d != 0) return d;
+                int t = Integer.compare(a.track, b.track);
+                if (t != 0) return t;
+                return compare(a.title, b.title);
+            };
             default: return (a, b) -> compare(a.title, b.title);
         }
     }
@@ -183,7 +231,16 @@ public final class Library {
     public static List<Song> ofAlbum(List<Song> all, Song picked) {
         List<Song> out = new ArrayList<>();
         for (Song s : all) if (sameAlbum(s, picked)) out.add(s);
-        sort(out, Sort.TITLE, Sort.DURATION);
+        // Multi-disc albums play in disc/track order; untagged tracks sort last.
+        Collections.sort(out, (a, b) -> {
+            int d = Integer.compare(a.disc <= 0 ? Integer.MAX_VALUE : a.disc,
+                    b.disc <= 0 ? Integer.MAX_VALUE : b.disc);
+            if (d != 0) return d;
+            int t = Integer.compare(a.track <= 0 ? Integer.MAX_VALUE : a.track,
+                    b.track <= 0 ? Integer.MAX_VALUE : b.track);
+            if (t != 0) return t;
+            return compare(a.title, b.title);
+        });
         return out;
     }
 
@@ -236,6 +293,22 @@ public final class Library {
         for (Song s : all)
             if (!excludedFolders.contains(s.folder)) out.add(s);
         return out;
+    }
+
+    /** Resolves an imported playlist entry by full path, then by filename. */
+    public static Song findByPathOrName(List<Song> all, String reference) {
+        if (reference == null || reference.trim().isEmpty()) return null;
+        String wanted = reference.trim().replace('\\', '/');
+        for (Song s : all) {
+            if (s.path == null) continue;
+            if (s.path.replace('\\', '/').equalsIgnoreCase(wanted)) return s;
+        }
+        String name = new File(wanted).getName();
+        if (name.isEmpty()) return null;
+        for (Song s : all) {
+            if (s.fileName != null && s.fileName.equalsIgnoreCase(name)) return s;
+        }
+        return null;
     }
 
     public static List<String> genres(Context context, List<Song> songs) {

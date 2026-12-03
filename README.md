@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 21 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v5.8** (latest) — fixes the restored session starting playback by itself, pauses more reliably when another app takes audio focus, and filters ringtones, voice notes and other non-music recordings out of the library
+- **v5.9** (latest) — album artist, track, disc and year metadata; Favorites, Recently added and Most played views; multi-select batch actions; M3U export with M3U/PLS import; sleep timer that fades out or stops at the end of a track; edge-to-edge layout and predictive back
+- **v5.8** — fixes the restored session starting playback by itself, pauses more reliably when another app takes audio focus, and filters ringtones, voice notes and other non-music recordings out of the library
 - **v5.7** — opening the app restores the queue/position without auto-playing; playback pauses when another audio source takes focus and resumes after transient/short interruptions end
 - **v5.6** — Sound panel readability and 3D sliders; presets now refresh band levels and dB labels live, and manual band edits clear the preset highlight
 - **v5.5** — new iOS-inspired **Glass** theme, top-lit frosted panels and a redesigned Sound panel with preset chips and accent-tinted sliders
@@ -47,6 +48,7 @@ were rebuilt from their tagged commits and are debug-signed with the same key. T
 - Large rounded cover art, accent-tinted sliders and active-row highlighting
 - **Optional spectrum visualizer**: off by default, toggle from the now-playing screen or the ⋯ menu; remembers your choice
 - Active track is clearly tinted in every theme, including Ivory; device tilts no longer reset the open player or playback
+- Edge-to-edge layout with inset-aware padding, plus predictive back that closes the player or multi-select before leaving the app
 - Staggered list entrance animations, springy chip/button feedback and smooth accent crossfades
 - Search is debounced, and group counts, artwork, row backgrounds and text keys are cached so filtering and scrolling stay responsive
 - Original echo-into-play launcher icon (adaptive on Android 8+, hand-drawn vectors/PNG for older devices)
@@ -60,16 +62,20 @@ were rebuilt from their tagged commits and are debug-signed with the same key. T
 - Equal-power crossfade (no mid-fade loudness dip), effects applied to both players during fades
 - Per-song playback speed 0.5x–2x, device equalizer with presets and manual bands,
   plus optional bass boost and loudness sliders in the new **Sound** dialog
-- Sleep timer, app volume with ReplayGain-aware scaling
+- Sleep timer with a 5-second fade-out, plus an **end of track** stop option; app volume with ReplayGain-aware scaling
 - Background foreground-service playback, notification controls, MediaSession + hardware keys
 
 ### Library & organization
 - Songs, Albums (grid or list), Artists (grid or list), Genres, Folders, Playlists, Queue, Lyrics and Play History views
+- **Favorites**, **Recently added** and **Most played** smart views, with search and per-view sorting
 - Albums and Artists show group names and counts, sorted by the field shown in the Sort chip
+- Album artist, track, disc and year metadata: compilations stay together, multi-disc albums play in disc/track order, and untagged tracks sort last
 - Genre and folder pickers filter their tabs; a genre no longer duplicates its song list
 - Playlists can keep their saved order; search covers title, artist, album, folder and filename
 - Sorting uses natural per-tab modes (Album for Albums, Artist for Artists, saved Order for Playlists)
 - Playlists: create, rename, delete, add songs, save current queue, export/import via SAF file picker
+- **M3U/M3U8 export and M3U/PLS import** for interchanging playlists with other players
+- **Multi-select**: long-press a song or use ⋯ → Select songs, then add to queue, add to a playlist, favourite or remove in bulk
 - Hide folders from the library
 - Ringtones, alarms, notifications, podcasts, audiobooks and recorder/voice-note files are excluded from library lists automatically
 - Synchronized `.lrc` / `.txt` lyrics with a full lyric pane
@@ -81,17 +87,18 @@ No `INTERNET` permission, no ads, no analytics.
 
 ## Session restore and history
 
-The app now saves the active queue (as paths, so it survives MediaStore ID changes), current
-track, playback position, shuffle/repeat, speed, volume, crossfade, ReplayGain, fade length,
-sleep timer, theme, tab, sort mode, grid mode, filters and search text. On relaunch the queue
-and position are restored without auto-playing; press play to resume. State is written to
-`SharedPreferences` on every meaningful change, on `onStop`, and at least every two seconds
-while playing, so it survives a process kill as well as a clean exit.
+The app now saves the active queue (as paths, so it survives MediaStore ID changes), the album
+artist, track, disc, year and date-added metadata, current track, playback position,
+shuffle/repeat, speed, volume, crossfade, ReplayGain, fade length, sleep timer, theme, tab,
+sort mode, grid mode, filters and search text. On relaunch the queue and position are restored
+without auto-playing; press play to resume. State is written to `SharedPreferences` on every
+meaningful change, on `onStop`, and at least every two seconds while playing, so it survives a
+process kill as well as a clean exit.
 
 Play history is stored in its own `SharedPreferences` file, one entry per track with a play
-count and last-played time. It is available as the **History** tab, newest first. Tapping a
-row plays from that point in the history; long-press removes a single entry, and the ⋯ menu
-offers **Clear history**.
+count and last-played time. It is available as the **History** tab, newest first, and powers the
+**Top** (most played) view. Tapping a row plays from that point in the history; long-press
+removes a single entry, and the ⋯ menu offers **Clear history**.
 
 ## Efficiency notes
 
@@ -140,9 +147,11 @@ src/com/themusicplayer/app/
     VisualizerView.java      optional animated spectrum bars
     MusicWidget.java         home-screen widget
     ReplayGain.java          lightweight ReplayGain tag reader
-    Song.java                song model
+    Song.java                song model with album artist, track/disc/year and date added
     Playlists.java           persistent playlists in SharedPreferences
+    Favorites.java           persistent favourite tracks by path
     History.java             persistent play history with counts and last-played times
+    M3u.java                 M3U/M3U8 writer and M3U/PLS reader
     Lyrics.java              .lrc parser
 brand/make_icon.ps1          regenerates the launcher icon PNGs
 build.ps1                    repeatable build

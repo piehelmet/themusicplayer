@@ -33,6 +33,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 
 /** Playback engine: queue, crossfade, ReplayGain, equalizer, sleep timer, widget and media session. */
 public class MusicService extends Service {
@@ -69,6 +70,11 @@ public class MusicService extends Service {
     private boolean replayGainOn = true;
     private int fadeMs = 5000;
     private long sleepUntil = 0;
+    private boolean sleepAtTrackEnd = false;
+    private boolean sleepFading = false;
+    private long sleepFadeStart = 0;
+    private long sleepFadeMs = 5000;
+    private float fadeScale = 1f;
     private long crossStart = 0;
     private boolean prepared = false;
     private boolean incomingPrepared = false;
@@ -139,7 +145,20 @@ public class MusicService extends Service {
             advanceCrossfade();
             if (sleepUntil > 0 && System.currentTimeMillis() >= sleepUntil) {
                 sleepUntil = 0;
-                pause();
+                sleepFading = true;
+                sleepFadeStart = System.currentTimeMillis();
+                sleepFadeMs = 5000;
+            }
+            if (sleepFading) {
+                float f = (System.currentTimeMillis() - sleepFadeStart) / (float) sleepFadeMs;
+                if (f >= 1f) {
+                    sleepFading = false;
+                    fadeScale = 0f;
+                    pause();
+                } else {
+                    fadeScale = Math.max(0f, 1f - f);
+                    applyVolume();
+                }
             }
             broadcast();
             // State is broadcast every 500 ms instead of every tick; explicit user
@@ -313,7 +332,18 @@ public class MusicService extends Service {
         MediaPlayer mp = new MediaPlayer();
         mp.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK);
         mp.setOnCompletionListener(p -> {
-            if (p == player && !crossfading) next(true);
+            if (p == player && !crossfading) {
+                if (sleepFading) {
+                    fadeScale = 0f;
+                    pause();
+                } else if (sleepAtTrackEnd) {
+                    sleepAtTrackEnd = false;
+                    try { p.seekTo(0); } catch (Exception ignored) {}
+                    pause();
+                } else {
+                    next(true);
+                }
+            }
         });
         mp.setOnErrorListener((p, what, extra) -> {
             if (p == player) next(true);
@@ -378,6 +408,22 @@ public class MusicService extends Service {
         if (wasCurrent) playCurrent(); else broadcast();
     }
 
+    /** Batch removal for multi-select; plays the next surviving track if needed. */
+    public void removeIds(Set<Long> ids) {
+        if (ids == null || ids.isEmpty() || queue.isEmpty()) return;
+        boolean removedCurrent = false;
+        for (int i = queue.size() - 1; i >= 0; i--) {
+            if (!ids.contains(queue.get(i).id)) continue;
+            if (i == index) removedCurrent = true;
+            queue.remove(i);
+            if (i < index) index--;
+        }
+        if (queue.isEmpty()) { index = -1; pause(); return; }
+        index = Math.max(0, Math.min(index, queue.size() - 1));
+        if (removedCurrent) playCurrent();
+        else broadcast();
+    }
+
     public void reorder(int from, int to) {
         if (from < 0 || to < 0 || from >= queue.size() || to >= queue.size() || from == to) return;
         Song moved = queue.remove(from);
@@ -403,6 +449,8 @@ public class MusicService extends Service {
 
     /** Prepares the active track; autoPlay=false is used when restoring a saved session. */
     private void playCurrent(boolean autoPlay) {
+        sleepFading = false;
+        fadeScale = 1f;
         cancelCrossfade();
         if (index < 0 || index >= queue.size()) return;
         if (autoPlay) {
@@ -459,7 +507,7 @@ public class MusicService extends Service {
 
     private void maybeCrossfade() {
         if (!crossfadeOn || crossfading || !isPlaying() || !prepared
-                || repeat == 2 || queue.size() < 2) return;
+                || repeat == 2 || sleepAtTrackEnd || sleepFading || queue.size() < 2) return;
         int dur = duration();
         int pos = position();
         if (dur <= 0 || pos < dur - fadeMs) return;
@@ -514,8 +562,8 @@ public class MusicService extends Service {
                 ? queue.get(incomingIndex) : null);
         // Equal-power curve: avoids the ~3 dB dip of a linear amplitude crossfade.
         double angle = f * Math.PI / 2.0;
-        float v1 = clamp((float) (volume * g1 * Math.cos(angle)));
-        float v2 = clamp((float) (volume * g2 * Math.sin(angle)));
+        float v1 = clamp((float) (volume * fadeScale * g1 * Math.cos(angle)));
+        float v2 = clamp((float) (volume * fadeScale * g2 * Math.sin(angle)));
         try { player.setVolume(v1, v1); incoming.setVolume(v2, v2); } catch (Exception ignored) {}
         if (f >= 1f) finishCrossfade();
     }
@@ -598,6 +646,8 @@ public class MusicService extends Service {
 
     public void play() {
         resumeOnFocusGain = false;
+        sleepFading = false;
+        fadeScale = 1f;
         if (index < 0 && !queue.isEmpty()) index = 0;
         if (index < 0) return;
         if (!isPlaying()) {
@@ -621,6 +671,7 @@ public class MusicService extends Service {
 
     public void pause() {
         resumeOnFocusGain = false;
+        sleepFading = false;
         cancelCrossfade();
         try { if (player != null && player.isPlaying()) player.pause(); } catch (Exception ignored) {}
         updateState(PlaybackState.STATE_PAUSED);
@@ -666,9 +717,27 @@ public class MusicService extends Service {
     }
 
     public void setSleepTimer(long minutes) {
+        sleepAtTrackEnd = false;
+        sleepFading = false;
+        fadeScale = 1f;
         sleepUntil = minutes <= 0 ? 0 : System.currentTimeMillis() + minutes * 60_000L;
+        applyVolume();
         broadcast();
     }
+
+    /** Stops after the current track finishes instead of starting the next one. */
+    public void setSleepAtTrackEnd(boolean value) {
+        sleepAtTrackEnd = value;
+        if (value) {
+            sleepUntil = 0;
+            sleepFading = false;
+            fadeScale = 1f;
+            applyVolume();
+        }
+        broadcast();
+    }
+
+    public boolean sleepAtTrackEnd() { return sleepAtTrackEnd; }
 
     public void setVolume(float value) {
         volume = Math.max(0f, Math.min(1f, value));
@@ -713,7 +782,7 @@ public class MusicService extends Service {
 
     private void applyVolume() {
         if (player == null) return;
-        float v = clamp(volume * gain(current()));
+        float v = clamp(volume * fadeScale * gain(current()));
         try { player.setVolume(v, v); } catch (Exception ignored) {}
         applyFx(fx, current());
         applyFx(incomingFx, incomingSong());
@@ -848,8 +917,13 @@ public class MusicService extends Service {
                 o.put("title", text(s.title));
                 o.put("artist", text(s.artist));
                 o.put("album", text(s.album));
+                o.put("album_artist", text(s.albumArtist));
                 o.put("path", text(s.path));
                 o.put("duration", s.durationMs);
+                o.put("track", s.track);
+                o.put("disc", s.disc);
+                o.put("year", s.year);
+                o.put("added", s.dateAddedMs);
                 arr.put(o);
             }
             prefs.edit()
@@ -887,8 +961,13 @@ public class MusicService extends Service {
                         o.optString("title", ""),
                         o.optString("artist", "<unknown>"),
                         o.optString("album", ""),
+                        o.optString("album_artist", ""),
                         path,
-                        o.optLong("duration", 0L)));
+                        o.optLong("duration", 0L),
+                        o.optInt("track", 0),
+                        o.optInt("disc", 0),
+                        o.optInt("year", 0),
+                        o.optLong("added", 0L)));
             }
             if (restored.isEmpty()) return;
             queue.addAll(restored);
@@ -943,6 +1022,10 @@ public class MusicService extends Service {
                 .putString(MediaMetadata.METADATA_KEY_TITLE, s.title == null ? s.fileName : s.title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, s.artist == null ? "<unknown>" : s.artist)
                 .putString(MediaMetadata.METADATA_KEY_ALBUM, s.album == null ? "" : s.album)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST, s.albumArtistLabel())
+                .putLong(MediaMetadata.METADATA_KEY_TRACK_NUMBER, s.track)
+                .putLong(MediaMetadata.METADATA_KEY_DISC_NUMBER, s.disc)
+                .putLong(MediaMetadata.METADATA_KEY_YEAR, s.year)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, s.durationMs);
         if (s.path != null) {
             android.graphics.Bitmap art = Art.get(this, s);

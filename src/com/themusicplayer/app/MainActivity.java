@@ -32,6 +32,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -41,6 +42,8 @@ import android.view.Menu;
 import android.view.SubMenu;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.AdapterView;
@@ -60,6 +63,8 @@ import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -67,10 +72,12 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -82,9 +89,11 @@ public class MainActivity extends Activity {
     private static final int REQ_PERMISSIONS = 7;
     private static final int REQ_EXPORT = 11;
     private static final int REQ_IMPORT = 12;
+    private static final int REQ_EXPORT_M3U = 13;
+    private static final int REQ_IMPORT_M3U = 14;
     private static final String[] SORT_NAMES = {"Title", "Artist", "Album", "Duration", "Folder"};
     private static final String[] TABS = {"Songs", "Albums", "Artists", "Genres", "Folders",
-            "Playlists", "Queue", "Lyrics", "History"};
+            "Playlists", "Queue", "Favorites", "Recent", "Top", "Lyrics", "History"};
 
     private MusicService service;
     private final List<Song> allSongs = new ArrayList<>();
@@ -116,6 +125,7 @@ public class MainActivity extends Activity {
 
     private Playlists playlists;
     private History history;
+    private Favorites favorites;
     private SharedPreferences settings;
     private String tab = "Songs";
     private boolean gridMode = false;
@@ -126,6 +136,16 @@ public class MainActivity extends Activity {
     private boolean animateItems = true;
     private int dragFrom = -1;
     private int dragStartY = 0;
+
+    private boolean selecting = false;
+    private final Set<Long> selectedIds = new LinkedHashSet<>();
+    private LinearLayout selectionBar;
+    private TextView selectionCount, selectionRemove, favoriteButton;
+    private List<Song> pendingExportSongs;
+    private Object backCallback;
+
+    private final Map<String, Integer> playCounts = new HashMap<>();
+    private final Map<String, Long> lastPlayedMs = new HashMap<>();
 
     private final Handler searchHandler = new Handler(Looper.getMainLooper());
     private final Runnable applySearch = this::rebuild;
@@ -165,18 +185,69 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         playlists = new Playlists(this);
         history = new History(this);
+        favorites = new Favorites(this);
         settings = getSharedPreferences("tmp_settings", MODE_PRIVATE);
         Theme.set(settings.getInt("theme", Theme.OBSIDIAN));
         currentAccent = Theme.baseAccent();
         visualizerOn = settings.getBoolean("visualizer_on", false);
+        applyWindowChrome();
         buildUi();
         restoreUiState();
         requestPermissionsIfNeeded();
+        registerBackCallback();
         // Keep playback alive even when this Activity is recreated or unbound.
         startService(new Intent(this, MusicService.class));
         bindService(new Intent(this, MusicService.class), connection, BIND_AUTO_CREATE);
         handleIntent(getIntent());
     }
+
+    /** Draw behind the status/navigation bars and use matching icon contrast. */
+    private void applyWindowChrome() {
+        if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
+        else getWindow().addFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+        if (Theme.isLight()) {
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
+        getWindow().getDecorView().setSystemUiVisibility(flags);
+    }
+
+    private void registerBackCallback() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        backCallback = (OnBackInvokedCallback) this::handleBack;
+        try {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, (OnBackInvokedCallback) backCallback);
+        } catch (Exception ignored) {}
+    }
+
+    private void unregisterBackCallback() {
+        if (Build.VERSION.SDK_INT < 33 || backCallback == null) return;
+        try {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+                    (OnBackInvokedCallback) backCallback);
+        } catch (Exception ignored) {}
+        backCallback = null;
+    }
+
+    private void handleBack() {
+        if (playerOverlay != null && playerOverlay.getVisibility() == View.VISIBLE) {
+            closePlayer();
+            return;
+        }
+        if (selecting) {
+            exitSelection();
+            return;
+        }
+        finish();
+    }
+
+    @Override public void onBackPressed() { handleBack(); }
 
     // ------------------------------------------------------------ UI kit
 
@@ -268,6 +339,10 @@ public class MainActivity extends Activity {
             return new String[]{"Artist", "Album", "Duration", "Folder"};
         if ("Playlists".equals(tab))
             return new String[]{"Order", "Title", "Artist", "Album", "Duration", "Folder"};
+        if ("Recent".equals(tab))
+            return new String[]{"Recently added", "Title", "Artist", "Album"};
+        if ("Top".equals(tab))
+            return new String[]{"Most played", "Title", "Artist", "Album"};
         return SORT_NAMES;
     }
 
@@ -281,6 +356,12 @@ public class MainActivity extends Activity {
         if ("Playlists".equals(tab))
             return new Library.Sort[]{null, Library.Sort.TITLE, Library.Sort.ARTIST,
                     Library.Sort.ALBUM, Library.Sort.DURATION, Library.Sort.FOLDER};
+        if ("Recent".equals(tab))
+            return new Library.Sort[]{Library.Sort.ADDED, Library.Sort.TITLE,
+                    Library.Sort.ARTIST, Library.Sort.ALBUM};
+        if ("Top".equals(tab))
+            return new Library.Sort[]{null, Library.Sort.TITLE,
+                    Library.Sort.ARTIST, Library.Sort.ALBUM};
         return new Library.Sort[]{Library.Sort.TITLE, Library.Sort.ARTIST,
                 Library.Sort.ALBUM, Library.Sort.DURATION, Library.Sort.FOLDER};
     }
@@ -321,6 +402,7 @@ public class MainActivity extends Activity {
         int next = Theme.next();
         settings.edit().putInt("theme", next).apply();
         Theme.set(next);
+        applyWindowChrome();
         currentAccent = service == null || service.current() == null
                 ? Theme.baseAccent() : Theme.accent(service.accentColor());
         if (accentAnimator != null) accentAnimator.cancel();
@@ -352,6 +434,20 @@ public class MainActivity extends Activity {
 
         content = row(LinearLayout.VERTICAL);
         content.setPadding(dp(18), dp(18), dp(18), dp(14));
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top, bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                top = bars.top;
+                bottom = bars.bottom;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            content.setPadding(dp(18), dp(18) + top, dp(18), dp(14) + bottom);
+            if (playerOverlay != null) playerOverlay.setPadding(0, 0, 0, bottom);
+            return insets;
+        });
 
         // Header
         LinearLayout header = row(LinearLayout.HORIZONTAL);
@@ -439,6 +535,8 @@ public class MainActivity extends Activity {
         LinearLayout tabRow = row(LinearLayout.HORIZONTAL);
         for (final String t : TABS) {
             TextView c = chip(t, t.equals(tab), v -> {
+                selecting = false;
+                selectedIds.clear();
                 tab = t;
                 setQuery("");
                 sortIndex = 0;
@@ -467,7 +565,14 @@ public class MainActivity extends Activity {
         listAdapter = new SongListAdapter();
         list.setAdapter(listAdapter);
         list.setOnItemClickListener((p, v, pos, id) -> onItemClick(pos));
-        list.setOnItemLongClickListener((p, v, pos, id) -> { showItemMenu(v, pos); return true; });
+        list.setOnItemLongClickListener((p, v, pos, id) -> {
+            if (selecting) {
+                if (pos >= 0 && pos < viewSongs.size()) toggleSelection(viewSongs.get(pos));
+                return true;
+            }
+            showItemMenu(v, pos);
+            return true;
+        });
         list.setOnTouchListener((v, event) -> handleQueueDrag(event));
         browseArea.addView(list, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -492,6 +597,31 @@ public class MainActivity extends Activity {
         browseArea.addView(lyricsScroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         content.addView(browseArea);
+
+        // Multi-select action bar, shown above the mini player while selecting.
+        selectionBar = row(LinearLayout.HORIZONTAL);
+        selectionBar.setBackground(Glass.card(20));
+        selectionBar.setElevation(dp(8));
+        selectionBar.setPadding(dp(12), dp(8), dp(12), dp(8));
+        selectionBar.setGravity(Gravity.CENTER_VERTICAL);
+        selectionBar.setVisibility(View.GONE);
+        selectionCount = label("0 selected", 13, Theme.textPrimary());
+        selectionCount.setPadding(0, 0, dp(8), 0);
+        selectionBar.addView(selectionCount);
+        LinearLayout selectionActions = row(LinearLayout.HORIZONTAL);
+        selectionActions.setGravity(Gravity.CENTER_VERTICAL);
+        selectionActions.addView(chip("Queue", false, v -> selectionAddToQueue()));
+        selectionActions.addView(chip("Playlist", false, v -> selectionAddToPlaylist()));
+        selectionActions.addView(chip("♥", false, v -> selectionFavorite()));
+        selectionRemove = chip("Remove", false, v -> selectionRemove());
+        selectionActions.addView(selectionRemove);
+        selectionActions.addView(chip("✕", false, v -> exitSelection()));
+        HorizontalScrollView actionScroll = new HorizontalScrollView(this);
+        actionScroll.setHorizontalScrollBarEnabled(false);
+        actionScroll.addView(selectionActions);
+        selectionBar.addView(actionScroll, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        content.addView(selectionBar);
 
         // Floating mini player
         miniPlayer = row(LinearLayout.HORIZONTAL);
@@ -708,7 +838,12 @@ public class MainActivity extends Activity {
         visualizerButton = chip(visualizerOn ? "Visualizer ✓" : "Visualizer", visualizerOn,
                 v -> toggleVisualizer());
         switches.addView(visualizerButton);
-        sheet.addView(switches);
+        favoriteButton = chip("♥ Favorite", false, v -> toggleFavoriteCurrent());
+        switches.addView(favoriteButton);
+        HorizontalScrollView switchScroll = new HorizontalScrollView(this);
+        switchScroll.setHorizontalScrollBarEnabled(false);
+        switchScroll.addView(switches);
+        sheet.addView(switchScroll);
 
         LinearLayout tools = row(LinearLayout.HORIZONTAL);
         tools.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -785,6 +920,11 @@ public class MainActivity extends Activity {
         crossfadeButton.setTextColor(Theme.chipText(crossOn));
         visualizerButton.setBackground(Glass.chip(visualizerOn, c));
         visualizerButton.setTextColor(Theme.chipText(visualizerOn));
+        if (favoriteButton != null) {
+            boolean fav = Boolean.TRUE.equals(favoriteButton.getTag());
+            favoriteButton.setBackground(Glass.chip(fav, c));
+            favoriteButton.setTextColor(Theme.chipText(fav));
+        }
         if (visualizer != null) visualizer.setAccent(c);
 
         sortButton.setBackground(Glass.chip(false, c));
@@ -872,6 +1012,14 @@ public class MainActivity extends Activity {
     private String currentGenre() { return pickedName(cachedGenres, genrePicker, "Genre: "); }
     private String currentFolder() { return pickedName(Library.folders(allSongs), folderPicker, "Folder: "); }
 
+    private List<Song> songsForPlaylist(String name) {
+        List<Song> out = new ArrayList<>();
+        if (name == null) return out;
+        for (Long id : playlists.ids(name))
+            for (Song s : allSongs) if (s.id == id) { out.add(s); break; }
+        return out;
+    }
+
     private String pickedName(List<String> names, TextView picker, String prefix) {
         if (names.isEmpty()) return null;
         String label = picker == null ? "" : picker.getText().toString();
@@ -926,6 +1074,14 @@ public class MainActivity extends Activity {
                 Set<Long> ids = new HashSet<>(playlists.ids(name));
                 for (Song s : Library.filter(allSongs, q)) if (ids.contains(s.id)) viewSongs.add(s);
             }
+        } else if ("Favorites".equals(tab)) {
+            for (Song s : Library.filter(allSongs, q))
+                if (favorites.contains(s.path)) viewSongs.add(s);
+        } else if ("Recent".equals(tab)) {
+            viewSongs.addAll(Library.filter(allSongs, q));
+        } else if ("Top".equals(tab)) {
+            buildPlayStats();
+            viewSongs.addAll(Library.filter(allSongs, q));
         } else if ("Genres".equals(tab)) {
             String genre = currentGenre();
             List<Song> inGenre = genre == null ? new ArrayList<>()
@@ -953,7 +1109,19 @@ public class MainActivity extends Activity {
 
         if (!"Queue".equals(tab) && !"Lyrics".equals(tab) && !"History".equals(tab)) {
             Library.Sort sort = sortModes()[sortPosition()];
-            if (sort != null) Library.sort(viewSongs, sort, true);
+            if ("Recent".equals(tab) && sortIndex == 0) {
+                Collections.sort(viewSongs, (a, b) -> Long.compare(b.dateAddedMs, a.dateAddedMs));
+            } else if ("Top".equals(tab) && sortIndex == 0) {
+                Collections.sort(viewSongs, (a, b) -> {
+                    int ca = playCount(a), cb = playCount(b);
+                    if (ca != cb) return Integer.compare(cb, ca);
+                    long la = lastPlayed(a), lb = lastPlayed(b);
+                    if (la != lb) return Long.compare(lb, la);
+                    return String.valueOf(a.title).compareToIgnoreCase(String.valueOf(b.title));
+                });
+            } else if (sort != null) {
+                Library.sort(viewSongs, sort, true);
+            }
         }
 
         boolean gridOn = gridMode && ("Albums".equals(tab) || "Artists".equals(tab));
@@ -963,16 +1131,39 @@ public class MainActivity extends Activity {
         lyricsScroll.setVisibility(lyricsOn ? View.VISIBLE : View.GONE);
         listAdapter.notifyDataSetChanged();
         gridAdapter.notifyDataSetChanged();
+        updateSelectionBar();
         if (lyricsOn) refreshLyrics();
         refresh();
         animateItems = false;
         saveUiState();
     }
 
+    private void buildPlayStats() {
+        playCounts.clear();
+        lastPlayedMs.clear();
+        for (History.Entry entry : history.all()) {
+            playCounts.put(entry.song.path, entry.count);
+            lastPlayedMs.put(entry.song.path, entry.lastPlayedMs);
+        }
+    }
+
+    private int playCount(Song song) {
+        if (song == null || song.path == null) return 0;
+        Integer n = playCounts.get(song.path);
+        return n == null ? 0 : n;
+    }
+
+    private long lastPlayed(Song song) {
+        if (song == null || song.path == null) return 0L;
+        Long n = lastPlayedMs.get(song.path);
+        return n == null ? 0L : n;
+    }
+
     private void onItemClick(int pos) {
         if (pos < 0 || pos >= viewSongs.size()) return;
-        if (service == null) { toast("Player starting…"); return; }
         Song picked = viewSongs.get(pos);
+        if (selecting) { toggleSelection(picked); return; }
+        if (service == null) { toast("Player starting…"); return; }
 
         if ("Queue".equals(tab)) { service.playSongAt(pos); return; }
         if ("History".equals(tab)) {
@@ -987,9 +1178,7 @@ public class MainActivity extends Activity {
         if ("Playlists".equals(tab)) {
             String name = currentPlaylist();
             if (name == null) return;
-            List<Song> ordered = new ArrayList<>();
-            for (Long id : playlists.ids(name))
-                for (Song s : allSongs) if (s.id == id) { ordered.add(s); break; }
+            List<Song> ordered = songsForPlaylist(name);
             int at = -1;
             for (int i = 0; i < ordered.size(); i++)
                 if (ordered.get(i).id == picked.id) { at = i; break; }
@@ -999,6 +1188,132 @@ public class MainActivity extends Activity {
         if ("Albums".equals(tab)) { service.playQueue(Library.ofAlbum(allSongs, picked), 0); return; }
         if ("Artists".equals(tab)) { service.playQueue(Library.ofArtist(allSongs, picked), 0); return; }
         service.playQueue(new ArrayList<>(viewSongs), pos);
+    }
+
+    // ------------------------------------------------------- Multi-select
+
+    private void enterSelection(Song seed) {
+        if ("Lyrics".equals(tab)) {
+            tab = "Songs";
+            updateTabs();
+        }
+        if (gridMode) {
+            gridMode = false;
+            if (gridToggle != null) gridToggle.setText("▦");
+        }
+        selecting = true;
+        selectedIds.clear();
+        if (seed != null && seed.id > 0) selectedIds.add(seed.id);
+        rebuild();
+        toast("Select songs, then choose an action");
+    }
+
+    private void exitSelection() {
+        if (!selecting && selectedIds.isEmpty()) return;
+        selecting = false;
+        selectedIds.clear();
+        rebuild();
+    }
+
+    private void toggleSelection(Song song) {
+        if (song == null) return;
+        if (song.id > 0) {
+            if (!selectedIds.add(song.id)) selectedIds.remove(song.id);
+        }
+        if (listAdapter != null) listAdapter.notifyDataSetChanged();
+        updateSelectionBar();
+    }
+
+    private void updateSelectionBar() {
+        if (selectionBar == null) return;
+        selectionBar.setVisibility(selecting ? View.VISIBLE : View.GONE);
+        if (!selecting) return;
+        selectionCount.setText(selectedIds.size() + " selected");
+        boolean canRemove = "Queue".equals(tab) || "Playlists".equals(tab)
+                || "Favorites".equals(tab);
+        selectionRemove.setVisibility(canRemove ? View.VISIBLE : View.GONE);
+        selectionRemove.setText("Favorites".equals(tab) ? "Unfavorite" : "Remove");
+    }
+
+    private List<Song> selectedSongs() {
+        List<Song> out = new ArrayList<>();
+        for (Song s : viewSongs) if (selectedIds.contains(s.id)) out.add(s);
+        return out;
+    }
+
+    private List<Long> idsOf(List<Song> songs) {
+        List<Long> ids = new ArrayList<>();
+        for (Song s : songs) ids.add(s.id);
+        return ids;
+    }
+
+    private void selectionAddToQueue() {
+        List<Song> songs = selectedSongs();
+        if (songs.isEmpty() || service == null) { toast("Select some songs"); return; }
+        service.addToQueue(songs);
+        toast("Added " + songs.size() + " to queue");
+        exitSelection();
+    }
+
+    private void selectionAddToPlaylist() {
+        final List<Song> songs = selectedSongs();
+        if (songs.isEmpty()) { toast("Select some songs"); return; }
+        final List<String> names = playlists.names();
+        String[] options = new String[names.size() + 1];
+        for (int i = 0; i < names.size(); i++) options[i] = names.get(i);
+        options[names.size()] = "New playlist…";
+        new AlertDialog.Builder(this).setTitle("Add " + songs.size() + " songs")
+                .setItems(options, (d, w) -> {
+                    if (w == names.size()) {
+                        askNewPlaylistFor(idsOf(songs));
+                        return;
+                    }
+                    String name = names.get(w);
+                    List<Long> ids = playlists.ids(name);
+                    for (Long id : idsOf(songs)) if (!ids.contains(id)) ids.add(id);
+                    playlists.save(name, ids);
+                    toast("Added " + songs.size() + " to " + name);
+                    exitSelection();
+                }).show();
+    }
+
+    private void selectionFavorite() {
+        List<Song> songs = selectedSongs();
+        if (songs.isEmpty()) { toast("Select some songs"); return; }
+        List<String> paths = new ArrayList<>();
+        for (Song s : songs) if (s.path != null) paths.add(s.path);
+        favorites.addAll(paths);
+        toast("Added " + paths.size() + " to favorites");
+        exitSelection();
+    }
+
+    private void selectionRemove() {
+        List<Song> songs = selectedSongs();
+        if (songs.isEmpty()) { toast("Select some songs"); return; }
+        if ("Queue".equals(tab) && service != null) {
+            service.removeIds(selectedIds);
+            toast("Removed from queue");
+        } else if ("Playlists".equals(tab)) {
+            String name = currentPlaylist();
+            if (name != null) {
+                List<Long> ids = playlists.ids(name);
+                ids.removeAll(selectedIds);
+                playlists.save(name, ids);
+                toast("Removed from playlist");
+            }
+        } else if ("Favorites".equals(tab)) {
+            for (Song s : songs) favorites.remove(s.path);
+            toast("Removed from favorites");
+        }
+        exitSelection();
+    }
+
+    private void toggleFavoriteCurrent() {
+        Song s = service == null ? null : service.current();
+        if (s == null || s.path == null) { toast("Nothing playing"); return; }
+        favorites.toggle(s.path);
+        toast(favorites.contains(s.path) ? "Added to favorites" : "Removed from favorites");
+        if ("Favorites".equals(tab)) rebuild(); else refresh();
     }
 
     private boolean handleQueueDrag(android.view.MotionEvent event) {
@@ -1056,7 +1371,9 @@ public class MainActivity extends Activity {
             String key = Library.albumKey(s);
             Integer tracks = albumTrackCounts.get(key);
             if (tracks == null) tracks = Library.albumTracks(allSongs, s);
-            return artist + "  ·  " + count(tracks, "track");
+            String owner = nonEmpty(s.albumArtistLabel(), artist);
+            return owner + "  ·  " + count(tracks, "track")
+                    + (s.year > 0 ? "  ·  " + s.year : "");
         }
         if ("Artists".equals(tab)) {
             String key = Library.artistKey(s);
@@ -1073,6 +1390,17 @@ public class MainActivity extends Activity {
             String when = last == 0 ? ""
                     : DateUtils.getRelativeTimeSpanString(last).toString();
             return count(plays, "play") + (when.isEmpty() ? "" : "  ·  " + when);
+        }
+        if ("Favorites".equals(tab)) {
+            return artist + "  ·  " + Library.duration(s.durationMs);
+        }
+        if ("Recent".equals(tab)) {
+            String when = s.dateAddedMs <= 0 ? ""
+                    : DateUtils.getRelativeTimeSpanString(s.dateAddedMs).toString();
+            return artist + (when.isEmpty() ? "" : "  ·  added " + when);
+        }
+        if ("Top".equals(tab)) {
+            return count(playCount(s), "play") + "  ·  " + artist;
         }
         return artist + "  ·  " + Library.duration(s.durationMs);
     }
@@ -1140,7 +1468,8 @@ public class MainActivity extends Activity {
                 h = (RowViews) v.getTag();
             }
             Song s = getItem(pos);
-            boolean active = rowActive(s);
+            boolean selected = selecting && selectedIds.contains(s.id);
+            boolean active = selected || rowActive(s);
             if (h.active != active || h.accent != currentAccent) {
                 h.active = active;
                 h.accent = currentAccent;
@@ -1152,6 +1481,7 @@ public class MainActivity extends Activity {
             setArtwork(h.art, s, dp(12));
             h.title.setText(rowTitle(s));
             h.title.setTextColor(active ? Theme.activeText() : Theme.textPrimary());
+            h.chevron.setText(selecting ? (selected ? "✓" : "○") : "›");
             h.chevron.setTextColor(active ? Theme.activeText() : Theme.muted());
             h.sub.setText(rowSubtitle(s));
             if (animateItems && pos < 12 && animatedRows.add(pos)) {
@@ -1267,6 +1597,17 @@ public class MainActivity extends Activity {
         m.add("Play now");
         m.add("Play next");
         m.add("Add to queue");
+        final boolean isFavorite = favorites.contains(song.path);
+        m.add(isFavorite ? "Remove favorite" : "Favorite").setOnMenuItemClickListener(item -> {
+            favorites.toggle(song.path);
+            toast(favorites.contains(song.path) ? "Added to favorites" : "Removed from favorites");
+            if ("Favorites".equals(tab)) rebuild(); else refresh();
+            return true;
+        });
+        m.add("Select multiple").setOnMenuItemClickListener(item -> {
+            enterSelection(song);
+            return true;
+        });
         SubMenu pl = m.addSubMenu("Add to playlist");
         for (final String name : playlists.names()) {
             pl.add(name).setOnMenuItemClickListener(item -> {
@@ -1329,6 +1670,7 @@ public class MainActivity extends Activity {
         m.add("New playlist");
         m.add("Save queue as playlist");
         m.add("Manage playlists");
+        m.add("Select songs");
         m.add("Sleep timer");
         m.add("Playback speed");
         m.add("Sound");
@@ -1341,6 +1683,8 @@ public class MainActivity extends Activity {
         m.add("ReplayGain mode: "
                 + (service != null && service.replayGainAlbumMode() ? "album" : "track"));
         m.add("Excluded folders");
+        m.add("Export playlist (M3U)");
+        m.add("Import playlist (M3U)");
         m.add("Backup to file");
         m.add("Restore from file");
         m.add("Rescan library");
@@ -1366,12 +1710,15 @@ public class MainActivity extends Activity {
                 case "New playlist": askNewPlaylist(null); break;
                 case "Save queue as playlist": saveQueueAsPlaylist(); break;
                 case "Manage playlists": managePlaylists(); break;
+                case "Select songs": enterSelection(null); break;
                 case "Sleep timer": askSleepTimer(); break;
                 case "Playback speed": askSpeed(); break;
                 case "Sound": showSound(); break;
                 case "Volume": askVolume(); break;
                 case "Fade length": askFade(); break;
                 case "Excluded folders": chooseExcluded(); break;
+                case "Export playlist (M3U)": showExportM3u(); break;
+                case "Import playlist (M3U)": importM3u(); break;
                 case "Backup to file": backupToFile(); break;
                 case "Restore from file": restoreFromFile(); break;
                 case "Rescan library": loadLibrary(); break;
@@ -1391,6 +1738,12 @@ public class MainActivity extends Activity {
     // --------------------------------------------------------- Dialogs
 
     private void askNewPlaylist(final Song first) {
+        List<Long> seed = new ArrayList<>();
+        if (first != null) seed.add(first.id);
+        askNewPlaylistFor(seed);
+    }
+
+    private void askNewPlaylistFor(final List<Long> seed) {
         final EditText input = new EditText(this);
         input.setHint("Playlist name");
         input.setTextColor(Theme.textPrimary());
@@ -1399,8 +1752,10 @@ public class MainActivity extends Activity {
                     String name = input.getText().toString().trim();
                     if (name.isEmpty()) { toast("Enter a name"); return; }
                     List<Long> ids = new ArrayList<>();
-                    if (first != null) ids.add(first.id);
+                    if (seed != null) ids.addAll(seed);
                     playlists.save(name, ids);
+                    selecting = false;
+                    selectedIds.clear();
                     tab = "Playlists";
                     playlistPicker.setText("Playlist: " + name);
                     rebuild();
@@ -1433,9 +1788,7 @@ public class MainActivity extends Activity {
                     new AlertDialog.Builder(this).setTitle(name)
                             .setItems(new String[]{"Play", "Rename", "Delete", "Copy text"}, (d2, w2) -> {
                                 if (w2 == 0) {
-                                    List<Song> songs = new ArrayList<>();
-                                    for (Long id : playlists.ids(name))
-                                        for (Song s : allSongs) if (s.id == id) { songs.add(s); break; }
+                                    List<Song> songs = songsForPlaylist(name);
                                     if (service != null) service.playQueue(songs, 0);
                                     tab = "Queue";
                                     rebuild();
@@ -1463,12 +1816,21 @@ public class MainActivity extends Activity {
     }
 
     private void askSleepTimer() {
-        final String[] mins = {"Off", "5 min", "10 min", "15 min", "30 min", "45 min", "60 min"};
+        final String[] mins = {"Off", "End of track", "5 min", "10 min", "15 min",
+                "30 min", "45 min", "60 min"};
         new AlertDialog.Builder(this).setTitle("Sleep timer")
                 .setItems(mins, (d, w) -> {
-                    if (service != null)
-                        service.setSleepTimer(w == 0 ? 0 : Integer.parseInt(mins[w].split(" ")[0]));
-                    toast(w == 0 ? "Sleep timer off" : "Sleep timer: " + mins[w]);
+                    if (service == null) return;
+                    if (w == 1) {
+                        service.setSleepAtTrackEnd(true);
+                        toast("Sleep at end of track");
+                    } else if (w == 0) {
+                        service.setSleepTimer(0);
+                        toast("Sleep timer off");
+                    } else {
+                        service.setSleepTimer(Integer.parseInt(mins[w].split(" ")[0]));
+                        toast("Sleep timer: " + mins[w]);
+                    }
                 }).show();
     }
 
@@ -1755,6 +2117,78 @@ public class MainActivity extends Activity {
         startActivityForResult(i, REQ_IMPORT);
     }
 
+    private void showExportM3u() {
+        final List<String> names = playlists.names();
+        final List<String> options = new ArrayList<>();
+        options.add("Current queue");
+        options.add("All songs");
+        options.addAll(names);
+        new AlertDialog.Builder(this).setTitle("Export M3U")
+                .setItems(options.toArray(new String[0]), (d, w) -> {
+                    List<Song> songs;
+                    String title;
+                    if (w == 0) {
+                        songs = service == null ? new ArrayList<>() : new ArrayList<>(service.queue());
+                        title = "Queue";
+                    } else if (w == 1) {
+                        songs = new ArrayList<>(allSongs);
+                        title = "Library";
+                    } else {
+                        title = names.get(w - 2);
+                        songs = songsForPlaylist(title);
+                    }
+                    if (songs.isEmpty()) { toast("Nothing to export"); return; }
+                    pendingExportSongs = songs;
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    i.setType("audio/x-mpegurl");
+                    i.putExtra(Intent.EXTRA_TITLE, safeFileName(title) + ".m3u8");
+                    startActivityForResult(i, REQ_EXPORT_M3U);
+                }).show();
+    }
+
+    private void importM3u() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.setType("*/*");
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(i, REQ_IMPORT_M3U);
+    }
+
+    private String safeFileName(String name) {
+        String n = name == null ? "playlist" : name.trim();
+        if (n.isEmpty()) n = "playlist";
+        return n.replaceAll("[\\\\/:*?\"<>|]", "_");
+    }
+
+    private String readText(Uri uri) throws Exception {
+        try (InputStream is = getContentResolver().openInputStream(uri)) {
+            if (is == null) return "";
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+            String text = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+            if (!text.isEmpty() && text.charAt(0) == '\uFEFF') text = text.substring(1);
+            return text;
+        }
+    }
+
+    private String displayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri,
+                new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) return c.getString(0);
+        } catch (Exception ignored) {}
+        return uri.getLastPathSegment();
+    }
+
+    private String stripExtension(String name) {
+        if (name == null) return "Imported playlist";
+        String n = name.trim();
+        String lower = n.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".m3u8")) return n.substring(0, n.length() - 5);
+        if (lower.endsWith(".m3u") || lower.endsWith(".pls")) return n.substring(0, n.length() - 4);
+        return n.isEmpty() ? "Imported playlist" : n;
+    }
+
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (res != RESULT_OK || data == null || data.getData() == null) return;
@@ -1766,16 +2200,32 @@ public class MainActivity extends Activity {
                     toast("Backed up");
                 }
             } else if (req == REQ_IMPORT) {
-                try (InputStream is = getContentResolver().openInputStream(uri)) {
-                    if (is == null) return;
-                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                    byte[] buf = new byte[4096];
-                    int n;
-                    while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
-                    playlists.importAll(new String(bos.toByteArray(), StandardCharsets.UTF_8));
-                    loadLibrary();
-                    toast("Restored");
+                playlists.importAll(readText(uri));
+                loadLibrary();
+                toast("Restored");
+            } else if (req == REQ_EXPORT_M3U) {
+                if (pendingExportSongs == null) return;
+                try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                    if (os != null) os.write(M3u.write(pendingExportSongs)
+                            .getBytes(StandardCharsets.UTF_8));
+                    toast("Exported " + pendingExportSongs.size() + " songs");
+                } finally {
+                    pendingExportSongs = null;
                 }
+            } else if (req == REQ_IMPORT_M3U) {
+                List<Song> songs = M3u.parse(readText(uri), allSongs);
+                if (songs.isEmpty()) { toast("No matching songs found"); return; }
+                String base = stripExtension(displayName(uri));
+                String name = base;
+                int n = 2;
+                while (playlists.names().contains(name)) name = base + " " + n++;
+                List<Long> ids = new ArrayList<>();
+                for (Song s : songs) ids.add(s.id);
+                playlists.save(name, ids);
+                tab = "Playlists";
+                playlistPicker.setText("Playlist: " + name);
+                rebuild();
+                toast("Imported " + songs.size() + " songs");
             }
         } catch (Exception e) { toast("Could not read/write file"); }
     }
@@ -1785,8 +2235,9 @@ public class MainActivity extends Activity {
                 .setMessage("An original, offline music player.\n\n"
                         + "High-end translucent UI with Obsidian, Ivory, Aurora, Porcelain and Glass themes, "
                         + "optional spectrum visualizer, animated ambient backgrounds, "
-                        + "album art, crossfade, ReplayGain, EQ, bass, loudness, playlists, "
-                        + "queue, lyrics, sleep timer, widgets and media controls.\n\n"
+                        + "album art, crossfade, ReplayGain, EQ, bass, loudness, playlists with M3U/PLS "
+                        + "import and M3U export, favourites, recently added and most played views, "
+                        + "multi-select actions, queue, lyrics, a fading sleep timer, widgets and media controls.\n\n"
                         + "No internet permission. No ads. No tracking.")
                 .setPositiveButton("OK", null).show();
     }
@@ -1814,6 +2265,7 @@ public class MainActivity extends Activity {
     @Override protected void onDestroy() {
         saveUiState();
         if (service != null) service.saveStateNow();
+        unregisterBackCallback();
         artLoader.shutdownNow();
         try { unbindService(connection); } catch (Exception ignored) {}
         super.onDestroy();
@@ -1899,6 +2351,13 @@ public class MainActivity extends Activity {
         crossfadeButton.setTextColor(Theme.chipText(crossOn));
 
         applyVisualizerState();
+        if (favoriteButton != null) {
+            boolean fav = s != null && favorites.contains(s.path);
+            favoriteButton.setText(fav ? "♥ Saved" : "♥ Favorite");
+            favoriteButton.setTag(fav);
+            favoriteButton.setBackground(Glass.chip(fav, currentAccent));
+            favoriteButton.setTextColor(Theme.chipText(fav));
+        }
         if (visualizer != null) visualizer.setPlaying(visualizerOn && playing
                 && playerOverlay.getVisibility() == View.VISIBLE);
 
