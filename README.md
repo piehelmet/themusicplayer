@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 21 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v5.9** (latest) — album artist, track, disc and year metadata; Favorites, Recently added and Most played views; multi-select batch actions; M3U export with M3U/PLS import; sleep timer that fades out or stops at the end of a track; edge-to-edge layout and predictive back
+- **v5.9.1** (latest) — fixes **Most played** play counts not updating until restart, and crossfade sometimes stalling at the end of a track instead of advancing
+- **v5.9** — album artist, track, disc and year metadata; Favorites, Recently added and Most played views; multi-select batch actions; M3U export with M3U/PLS import; sleep timer that fades out or stops at the end of a track; edge-to-edge layout and predictive back
 - **v5.8** — fixes the restored session starting playback by itself, pauses more reliably when another app takes audio focus, and filters ringtones, voice notes and other non-music recordings out of the library
 - **v5.7** — opening the app restores the queue/position without auto-playing; playback pauses when another audio source takes focus and resumes after transient/short interruptions end
 - **v5.6** — Sound panel readability and 3D sliders; presets now refresh band levels and dB labels live, and manual band edits clear the preset highlight
