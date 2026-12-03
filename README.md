@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 21 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v5.9.1** (latest) — fixes **Most played** play counts not updating until restart, and crossfade sometimes stalling at the end of a track instead of advancing
+- **v5.9.2** (latest) — tab strip scrolls the active view into sight, **Top** lists only tracks you have played, empty views explain what to do next, and multi-select gains a one-tap **All**
+- **v5.9.1** — fixes **Most played** play counts not updating until restart, and crossfade sometimes stalling at the end of a track instead of advancing
 - **v5.9** — album artist, track, disc and year metadata; Favorites, Recently added and Most played views; multi-select batch actions; M3U export with M3U/PLS import; sleep timer that fades out or stops at the end of a track; edge-to-edge layout and predictive back
 - **v5.8** — fixes the restored session starting playback by itself, pauses more reliably when another app takes audio focus, and filters ringtones, voice notes and other non-music recordings out of the library
 - **v5.7** — opening the app restores the queue/position without auto-playing; playback pauses when another audio source takes focus and resumes after transient/short interruptions end
@@ -68,7 +69,8 @@ were rebuilt from their tagged commits and are debug-signed with the same key. T
 
 ### Library & organization
 - Songs, Albums (grid or list), Artists (grid or list), Genres, Folders, Playlists, Queue, Lyrics and Play History views
-- **Favorites**, **Recently added** and **Most played** smart views, with search and per-view sorting
+- **Favorites**, **Recently added** and **Most played** smart views, with search and per-view sorting; **Top** lists only tracks you have played
+- The tab strip scrolls the active view into sight, and each empty view explains what to do next
 - Albums and Artists show group names and counts, sorted by the field shown in the Sort chip
 - Album artist, track, disc and year metadata: compilations stay together, multi-disc albums play in disc/track order, and untagged tracks sort last
 - Genre and folder pickers filter their tabs; a genre no longer duplicates its song list
@@ -76,7 +78,7 @@ were rebuilt from their tagged commits and are debug-signed with the same key. T
 - Sorting uses natural per-tab modes (Album for Albums, Artist for Artists, saved Order for Playlists)
 - Playlists: create, rename, delete, add songs, save current queue, export/import via SAF file picker
 - **M3U/M3U8 export and M3U/PLS import** for interchanging playlists with other players
-- **Multi-select**: long-press a song or use ⋯ → Select songs, then add to queue, add to a playlist, favourite or remove in bulk
+- **Multi-select**: long-press a song or use ⋯ → Select songs, then add to queue, add to a playlist, favourite or remove in bulk; **All** selects every visible track
 - Hide folders from the library
 - Ringtones, alarms, notifications, podcasts, audiobooks and recorder/voice-note files are excluded from library lists automatically
 - Synchronized `.lrc` / `.txt` lyrics with a full lyric pane

@@ -107,6 +107,8 @@ public class MainActivity extends Activity {
     private FrameLayout browseArea, playerOverlay;
     private ListView list;
     private GridView grid;
+    private TextView emptyView;
+    private HorizontalScrollView tabScroller;
     private TextView lyricsPane, miniTitle, miniSub;
     private ScrollView lyricsScroll;
     private EditText searchBox;
@@ -328,8 +330,16 @@ public class MainActivity extends Activity {
     }
 
     private void updateTabs() {
-        for (TextView chip : tabChips)
-            setChipSelected(chip, chip.getText().toString().equals(tab));
+        for (TextView chip : tabChips) {
+            boolean on = chip.getText().toString().equals(tab);
+            setChipSelected(chip, on);
+            if (on && tabScroller != null) {
+                tabScroller.post(() -> {
+                    int x = chip.getLeft() - (tabScroller.getWidth() - chip.getWidth()) / 2;
+                    tabScroller.smoothScrollTo(Math.max(0, x), 0);
+                });
+            }
+        }
     }
 
     private String[] sortNames() {
@@ -547,10 +557,11 @@ public class MainActivity extends Activity {
             tabChips.add(c);
             tabRow.addView(c);
         }
-        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
-        tabScroll.setHorizontalScrollBarEnabled(false);
-        tabScroll.addView(tabRow);
-        content.addView(tabScroll);
+        HorizontalScrollView tabScroller = new HorizontalScrollView(this);
+        tabScroller.setHorizontalScrollBarEnabled(false);
+        tabScroller.addView(tabRow);
+        this.tabScroller = tabScroller;
+        content.addView(tabScroller);
 
         // Browse area
         browseArea = new FrameLayout(this);
@@ -588,6 +599,14 @@ public class MainActivity extends Activity {
         browseArea.addView(grid, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        emptyView = label("", 14, Theme.sub());
+        emptyView.setGravity(Gravity.CENTER);
+        emptyView.setLineSpacing(dp(4), 1f);
+        emptyView.setPadding(dp(28), dp(28), dp(28), dp(28));
+        emptyView.setVisibility(View.GONE);
+        browseArea.addView(emptyView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         lyricsScroll = new ScrollView(this);
         lyricsScroll.setVisibility(View.GONE);
         lyricsPane = label("", 14, Theme.lyrics());
@@ -610,6 +629,7 @@ public class MainActivity extends Activity {
         selectionBar.addView(selectionCount);
         LinearLayout selectionActions = row(LinearLayout.HORIZONTAL);
         selectionActions.setGravity(Gravity.CENTER_VERTICAL);
+        selectionActions.addView(chip("All", false, v -> selectionSelectAll()));
         selectionActions.addView(chip("Queue", false, v -> selectionAddToQueue()));
         selectionActions.addView(chip("Playlist", false, v -> selectionAddToPlaylist()));
         selectionActions.addView(chip("♥", false, v -> selectionFavorite()));
@@ -1083,7 +1103,8 @@ public class MainActivity extends Activity {
             viewSongs.addAll(Library.filter(allSongs, q));
         } else if ("Top".equals(tab)) {
             buildPlayStats();
-            viewSongs.addAll(Library.filter(allSongs, q));
+            for (Song s : Library.filter(allSongs, q))
+                if (playCount(s) > 0) viewSongs.add(s);
         } else if ("Genres".equals(tab)) {
             String genre = currentGenre();
             List<Song> inGenre = genre == null ? new ArrayList<>()
@@ -1128,9 +1149,12 @@ public class MainActivity extends Activity {
 
         boolean gridOn = gridMode && ("Albums".equals(tab) || "Artists".equals(tab));
         boolean lyricsOn = "Lyrics".equals(tab);
+        boolean emptyOn = !gridOn && !lyricsOn && viewSongs.isEmpty();
         list.setVisibility(gridOn || lyricsOn ? View.GONE : View.VISIBLE);
         grid.setVisibility(gridOn ? View.VISIBLE : View.GONE);
         lyricsScroll.setVisibility(lyricsOn ? View.VISIBLE : View.GONE);
+        emptyView.setVisibility(emptyOn ? View.VISIBLE : View.GONE);
+        if (emptyOn) emptyView.setText(emptyHint());
         listAdapter.notifyDataSetChanged();
         gridAdapter.notifyDataSetChanged();
         updateSelectionBar();
@@ -1138,6 +1162,32 @@ public class MainActivity extends Activity {
         refresh();
         animateItems = false;
         saveUiState();
+    }
+
+    private String emptyHint() {
+        String q = searchBox == null ? "" : searchBox.getText().toString().trim();
+        if (!q.isEmpty())
+            return "No matches for \"" + q + "\"\nTry another search or clear the filter.";
+        if ("Favorites".equals(tab))
+            return "No favourites yet\nTap ♥ on a song, or use its ⋯ menu.";
+        if ("Top".equals(tab))
+            return "Nothing played yet\nTracks you play will appear here.";
+        if ("Recent".equals(tab))
+            return "No recent tracks\nNewly added music appears here.";
+        if ("Playlists".equals(tab)) {
+            if (playlists.names().isEmpty())
+                return "No playlists yet\nCreate one from the ⋯ menu.";
+            return "This playlist is empty\nAdd songs from a song's ⋯ menu.";
+        }
+        if ("History".equals(tab))
+            return "No play history yet\nPlay a track to start your history.";
+        if ("Queue".equals(tab))
+            return "The queue is empty\nPick a song to start listening.";
+        if ("Genres".equals(tab))
+            return "No genres found\nYour music may not have genre tags.";
+        if ("Folders".equals(tab))
+            return "No folders found\nCheck that your music is in the library.";
+        return "No songs found\nTry another search or rescan your library.";
     }
 
     private void buildPlayStats() {
@@ -1215,6 +1265,19 @@ public class MainActivity extends Activity {
         selecting = false;
         selectedIds.clear();
         rebuild();
+    }
+
+    /** Selects every visible song, or clears the selection when all are already picked. */
+    private void selectionSelectAll() {
+        if (viewSongs.isEmpty()) return;
+        boolean all = true;
+        for (Song s : viewSongs) {
+            if (s.id > 0 && !selectedIds.contains(s.id)) { all = false; break; }
+        }
+        selectedIds.clear();
+        if (!all) for (Song s : viewSongs) if (s.id > 0) selectedIds.add(s.id);
+        if (listAdapter != null) listAdapter.notifyDataSetChanged();
+        updateSelectionBar();
     }
 
     private void toggleSelection(Song song) {
