@@ -1,7 +1,13 @@
 package com.themusicplayer.app;
 
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.os.Build;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 
 /** Palettes for the UI moods, including the neon Blade Runner and Tron families. */
 public final class Theme {
@@ -20,8 +26,31 @@ public final class Theme {
     };
 
     private static int mode = OBSIDIAN;
+    private static Typeface tronFont;
 
     private Theme() {}
+
+    /** Loads the bundled Orbitron (Tron-style) face once, before the first UI build. */
+    public static void loadFonts(Context context) {
+        if (tronFont != null) return;
+        try {
+            File file = new File(context.getCacheDir(), "orbitron.ttf");
+            if (!file.exists() || file.length() < 1024) {
+                InputStream in = context.getResources().openRawResource(R.raw.orbitron);
+                FileOutputStream out = new FileOutputStream(file);
+                byte[] buffer = new byte[8192];
+                int n;
+                while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+                in.close();
+                out.close();
+            }
+            if (Build.VERSION.SDK_INT >= 26) {
+                tronFont = new Typeface.Builder(file).setWeight(700).build();
+            } else {
+                tronFont = Typeface.createFromFile(file);
+            }
+        } catch (Exception ignored) {}
+    }
 
     public static void set(int value) {
         mode = value >= 0 && value < NAMES.length ? value : OBSIDIAN;
@@ -446,8 +475,9 @@ public final class Theme {
     }
 
     public static Typeface display() {
+        if (tron()) return tronFont != null ? tronFont
+                : Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
         if (blade()) return Typeface.create(Typeface.MONOSPACE, Typeface.BOLD);
-        if (tron()) return Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
         if (glass()) return Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
         if (coolLight()) return Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
         if (warmLight()) return Typeface.create(Typeface.SERIF, Typeface.BOLD);

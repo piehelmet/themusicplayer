@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 21 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v5.13** (latest) — the header now uses the **JDK crest logo** instead of the app-name text, and the Tron themes drop monospace for the standard app typeface
+- **v5.14** (latest) — Tron and Tron: Clu use the bundled **Orbitron** face, and the JDK crest now recolours to each theme's ink and accent instead of sitting on a fixed black tile
+- **v5.13** — the header now uses the **JDK crest logo** instead of the app-name text, and the Tron themes drop monospace for the standard app typeface
 - **v5.12** — **Tron** and **Tron: Clu** themes: a full neon Grid UI with an animated perspective floor, glowing horizon, disc-style transport controls, luminous sliders and themed cover grid placeholders
 - **v5.11** — **theme picker** replaces the old cycle button, and a new **Blade Runner** theme changes the whole UI: animated neon skyline with rain and scanlines, amber/cyan dual palette, monospace titles, sharp panel geometry, square transport keys and a slim fader seek bar
 - **v5.10** — **Smart** views (Never played, Added this month, Top 100), stereo **Balance**, a duplicate-track finder, search inside the **Queue**, fast-scroll through long lists, **Album**/**Artist** jumps from Now Playing, and a rebuilt shuffle that plays every track once before repeating; fixes auto-advance after a crossfade, repeat-one and end-of-queue playback
@@ -47,9 +48,9 @@ were rebuilt from their tagged commits and are debug-signed with the same key. T
 ## Included in v2
 
 ### High-end interface (v5 refresh)
-- Eight complete UI moods, chosen from a preview list in the ⋯ menu: **Obsidian** (midnight glass), **Ivory** (warm editorial cream, champagne accents, serif display type and a fine gilt rule), **Aurora** (deep teal night, mint light, wide-spaced sans display), **Porcelain** (cool Apple-inspired white/gray glass, blue accent, fine separators and crisp sans type), **Glass** (iOS-inspired dark frosted material with top-lit gradient panels, luminous hairlines, cool blue/indigo gel and iOS blue accents), **Blade Runner** (rain-soaked neon skyline, amber/cyan dual palette, scanlines, monospace titles, square transport keys and a slim fader seek bar), **Tron** (cyan circuits on the Grid: animated perspective floor, glowing horizon, disc transport controls and luminous meters) and **Tron: Clu** (the same Grid UI in Clu's orange)
+- Eight complete UI moods, chosen from a preview list in the ⋯ menu: **Obsidian** (midnight glass), **Ivory** (warm editorial cream, champagne accents, serif display type and a fine gilt rule), **Aurora** (deep teal night, mint light, wide-spaced sans display), **Porcelain** (cool Apple-inspired white/gray glass, blue accent, fine separators and crisp sans type), **Glass** (iOS-inspired dark frosted material with top-lit gradient panels, luminous hairlines, cool blue/indigo gel and iOS blue accents), **Blade Runner** (rain-soaked neon skyline, amber/cyan dual palette, scanlines, monospace titles, square transport keys and a slim fader seek bar), **Tron** (cyan circuits on the Grid: animated perspective floor, glowing horizon, Orbitron display type, disc transport controls and luminous meters) and **Tron: Clu** (the same Grid UI in Clu's orange)
 - Rebuilt around custom views instead of stock Android buttons: icon-only circular transport controls (square in Blade Runner, neon discs in Tron), navigation chips and a floating glass mini player
-- Header uses the JDK crest logo instead of the app-name wordmark
+- Header uses the JDK crest, recoloured into each theme's ink and accent and framed by that theme's surface, instead of the app-name wordmark
 - Immersive artwork backdrop: the current cover is blurred behind the library and the full player (Android 12+)
 - Animated ambient gradient that drifts and recolours from the cover art
 - Bottom-sheet player with rounded top corners, drag handle and slide-up motion
@@ -141,6 +142,7 @@ AndroidManifest.xml
 res/layout/widget.xml
 res/drawable/widget_bg.xml
 res/drawable-nodpi/logo.png
+res/raw/orbitron.ttf
 res/drawable/ic_launcher_foreground.xml
 res/mipmap/ic_launcher.png, ic_launcher_round.png
 res/mipmap-anydpi-v26/ic_launcher.xml, ic_launcher_round.xml
@@ -166,6 +168,9 @@ src/com/themusicplayer/app/
 brand/make_icon.ps1          regenerates the launcher icon PNGs
 build.ps1                    repeatable build
 ```
+
+Orbitron is © The Orbitron Project Authors and is bundled under the SIL Open Font License 1.1
+(see `licenses/orbitron-OFL.txt`).
 
 ## Roadmap
 

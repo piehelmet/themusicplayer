@@ -18,6 +18,7 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
@@ -194,6 +195,7 @@ public class MainActivity extends Activity {
         favorites = new Favorites(this);
         settings = getSharedPreferences("tmp_settings", MODE_PRIVATE);
         Theme.set(settings.getInt("theme", Theme.OBSIDIAN));
+        Theme.loadFonts(this);
         currentAccent = Theme.baseAccent();
         visualizerOn = settings.getBoolean("visualizer_on", false);
         applyWindowChrome();
@@ -286,6 +288,7 @@ public class MainActivity extends Activity {
     /** Modern rounded chip; no default Android button chrome. */
     private TextView chip(String text, boolean selected, View.OnClickListener click) {
         TextView tv = label(text, 12, Theme.chipText(selected));
+        if (Theme.isTron()) tv.setTypeface(Theme.display());
         tv.setTag(selected);
         tv.setBackground(Glass.chip(selected, currentAccent));
         tv.setGravity(Gravity.CENTER);
@@ -474,8 +477,10 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         texts.setPadding(dp(8), 0, dp(8), 0);
         TextView title = label(name, 15, Theme.textPrimary());
-        if (index == Theme.BLADE) title.setTypeface(Theme.display());
-        title.setLetterSpacing(index == Theme.BLADE ? 0.08f : 0f);
+        if (index == Theme.BLADE || index == Theme.TRON || index == Theme.TRON_CLU)
+            title.setTypeface(Theme.display());
+        title.setLetterSpacing(index == Theme.BLADE || index == Theme.TRON
+                || index == Theme.TRON_CLU ? 0.08f : 0f);
         texts.addView(title);
         texts.addView(label(themeHint(index), 11, Theme.sub()));
         r.addView(texts);
@@ -497,14 +502,33 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    /** Rounded black tile that keeps the crest readable on light and dark themes. */
-    private GradientDrawable badgeBackground() {
-        GradientDrawable d = new GradientDrawable();
-        d.setShape(GradientDrawable.RECTANGLE);
-        d.setCornerRadius(dp(18));
-        d.setColor(0xFF05070A);
-        d.setStroke(1, 0x33FFFFFF);
-        return d;
+    /** Recolours the crest into the theme's ink and accent, keying out its black poster background. */
+    private Drawable themedCrest(int accent) {
+        Bitmap src = BitmapFactory.decodeResource(getResources(), R.drawable.logo);
+        if (src == null) return getResources().getDrawable(R.drawable.logo);
+        int w = src.getWidth(), h = src.getHeight();
+        int[] px = new int[w * h];
+        src.getPixels(px, 0, w, 0, 0, w, h);
+        int fg = Theme.textPrimary();
+        int fr = Color.red(fg), fgc = Color.green(fg), fb = Color.blue(fg);
+        int ar = Color.red(accent), ag = Color.green(accent), ab = Color.blue(accent);
+        int[] out = new int[px.length];
+        for (int i = 0; i < px.length; i++) {
+            int c = px[i];
+            int r = Color.red(c), g = Color.green(c), b = Color.blue(c);
+            int max = Math.max(r, Math.max(g, b));
+            if (max < 22) {
+                out[i] = 0;
+                continue;
+            }
+            boolean blue = b > r + 35 && b > g + 15;
+            out[i] = blue ? Color.argb(255, ar, ag, ab)
+                    : Color.argb(max, fr, fgc, fb);
+        }
+        Bitmap tinted = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        tinted.setPixels(out, 0, w, 0, 0, w, h);
+        src.recycle();
+        return new BitmapDrawable(getResources(), tinted);
     }
 
     private String themeHint(int index) {
@@ -585,13 +609,16 @@ public class MainActivity extends Activity {
         titles.addView(section("YOUR LIBRARY"));
         LinearLayout badge = row(LinearLayout.HORIZONTAL);
         badge.setGravity(Gravity.CENTER);
-        badge.setBackground(badgeBackground());
-        badge.setPadding(dp(6), dp(6), dp(6), dp(6));
+        int crestAccent = Theme.baseAccent();
+        badge.setBackground(Theme.techno()
+                ? Glass.card(crestAccent, dp(18))
+                : Glass.card(dp(18)));
+        badge.setPadding(dp(9), dp(9), dp(9), dp(9));
         LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(dp(82), dp(82));
         badgeParams.topMargin = dp(4);
         badge.setLayoutParams(badgeParams);
         ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.logo);
+        logo.setImageDrawable(themedCrest(crestAccent));
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         logo.setContentDescription("JDK crest");
         badge.addView(logo, new LinearLayout.LayoutParams(
@@ -635,6 +662,7 @@ public class MainActivity extends Activity {
         searchBox.setHintTextColor(Theme.hint());
         searchBox.setBackground(null);
         searchBox.setSingleLine(true);
+        if (Theme.isTron()) searchBox.setTypeface(Theme.display());
         searchBox.setPadding(dp(10), dp(10), dp(4), dp(10));
         searchBox.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
