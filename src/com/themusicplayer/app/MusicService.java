@@ -513,6 +513,9 @@ public class MusicService extends Service {
     private void maybeCrossfade() {
         if (!crossfadeOn || crossfading || !isPlaying() || !prepared
                 || repeat == 2 || sleepAtTrackEnd || sleepFading || queue.size() < 2) return;
+        // An incoming player is already being prepared; recreating it every tick would
+        // restart preparation and could keep the fade from ever starting.
+        if (incoming != null) return;
         int dur = duration();
         int pos = position();
         if (dur <= 0 || pos < dur - fadeMs) return;
@@ -524,9 +527,16 @@ public class MusicService extends Service {
     private void prepareIncoming(int nextIndex) {
         try {
             if (incoming != null) { incoming.release(); incoming = null; }
+            // Keep the completion/error handlers installed by newPlayer(): once the fade
+            // hands this player over it becomes the active player and must keep advancing
+            // the queue when its track ends. An error while it is still the incoming
+            // player only abandons the crossfade.
             MediaPlayer mp = newPlayer();
-            mp.setOnCompletionListener(p -> {});
-            mp.setOnErrorListener((p, w, e) -> true);
+            mp.setOnErrorListener((p, w, e) -> {
+                if (p == incoming) cancelCrossfade();
+                else if (p == player) next(true);
+                return true;
+            });
             incomingPrepared = false;
             incomingIndex = nextIndex;
             incoming = mp;
@@ -559,7 +569,14 @@ public class MusicService extends Service {
 
     private void advanceCrossfade() {
         if (!crossfading || incoming == null || !incomingPrepared) return;
-        if (!focusGranted || !isPlaying()) { cancelCrossfade(); return; }
+        if (!focusGranted) { cancelCrossfade(); return; }
+        if (!isPlaying()) {
+            // The outgoing track ended a moment before this tick could finish the fade.
+            // Hand over to the incoming player that is already running instead of
+            // dropping it, which would leave playback silent at the track boundary.
+            finishCrossfade();
+            return;
+        }
         float f = Math.max(0f, Math.min(1f,
                 (System.currentTimeMillis() - crossStart) / (float) fadeMs));
         float g1 = gain(current());
