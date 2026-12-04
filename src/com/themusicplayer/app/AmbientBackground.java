@@ -42,6 +42,12 @@ public class AmbientBackground extends View {
     }
 
     public void setAccent(int color) {
+        if (Theme.isTron()) {
+            accent = Theme.baseAccent();
+            accent2 = Theme.baseAccent();
+            invalidate();
+            return;
+        }
         if (Theme.mode() == Theme.BLADE) {
             accent = 0xFF2EE6D6;
             accent2 = 0xFFFFB000;
@@ -87,6 +93,10 @@ public class AmbientBackground extends View {
             drawBlade(c, w, h);
             return;
         }
+        if (Theme.isTron()) {
+            drawTron(c, w, h);
+            return;
+        }
         paint.setShader(new LinearGradient(0, 0, w, h, Theme.gradientStart(),
                 Theme.gradientEnd(), Shader.TileMode.CLAMP));
         c.drawRect(0, 0, w, h, paint);
@@ -104,6 +114,72 @@ public class AmbientBackground extends View {
         paint.setShader(null);
         paint.setColor(Theme.isLight() ? 0x05FFFFFF : 0x08000000);
         c.drawRect(0, 0, w, h, paint);
+    }
+
+    // ------------------------------------------------------------- Tron
+
+    private void drawTron(Canvas c, int w, int h) {
+        paint.setShader(new LinearGradient(0, 0, 0, h, Theme.gradientStart(),
+                Theme.gradientEnd(), Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w, h, paint);
+
+        int accent = Theme.baseAccent();
+        int r = Color.red(accent), g = Color.green(accent), b = Color.blue(accent);
+        float horizon = h * 0.72f;
+
+        // Glow pooling on the horizon.
+        paint.setShader(new RadialGradient(w * 0.5f, horizon, w * 0.78f,
+                new int[]{Color.argb(78, r, g, b), Color.argb(22, r, g, b), 0x00000000},
+                new float[]{0f, 0.38f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(0, horizon - h * 0.28f, w, horizon + h * 0.14f, paint);
+
+        // Distant disc ring.
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1.5f);
+        paint.setColor(Color.argb(46, r, g, b));
+        float sunR = Math.min(w, h) * 0.16f;
+        c.drawCircle(w * 0.5f, horizon - sunR * 0.55f, sunR, paint);
+        paint.setStyle(Paint.Style.FILL);
+
+        // Layered horizon line for a soft neon bloom.
+        for (int i = 3; i >= 1; i--) {
+            paint.setColor(Color.argb(14 * i, r, g, b));
+            paint.setStrokeWidth(i * 3f);
+            c.drawLine(0, horizon, w, horizon, paint);
+        }
+        paint.setStrokeWidth(1.5f);
+        paint.setColor(Color.argb(205, r, g, b));
+        c.drawLine(0, horizon, w, horizon, paint);
+        paint.setStrokeWidth(1f);
+
+        // Perspective floor grid.
+        int vLines = 11;
+        paint.setColor(Color.argb(52, r, g, b));
+        for (int i = -vLines; i <= vLines; i++) {
+            float xb = w * 0.5f + i * (w / (float) vLines) * 1.7f;
+            c.drawLine(w * 0.5f, horizon, xb, h, paint);
+        }
+
+        // Horizontal lines scroll toward the viewer.
+        int rows = 14;
+        float floor = h - horizon;
+        float scroll = (phase / (float) (2 * Math.PI)) * 3f;
+        for (int i = 0; i < rows; i++) {
+            float t = ((i + scroll) % rows) / (float) rows;
+            float y = horizon + floor * (float) Math.pow(t, 2.3f);
+            paint.setColor(Color.argb((int) (18 + 78 * t), r, g, b));
+            c.drawLine(0, y, w, y, paint);
+        }
+
+        // Keep the header readable.
+        paint.setShader(new RadialGradient(w * 0.5f, h * 0.34f, Math.max(w, h) * 0.82f,
+                new int[]{0x00000000, 0x00000000, 0x99000000},
+                new float[]{0f, 0.58f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w, h, paint);
+        paint.setShader(null);
+        paint.setStrokeWidth(1f);
+        paint.setStyle(Paint.Style.FILL);
     }
 
     // ------------------------------------------------------------- Blade Runner

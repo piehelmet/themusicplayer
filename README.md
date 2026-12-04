@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 21 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v5.11** (latest) — **theme picker** replaces the old cycle button, and a new **Blade Runner** theme changes the whole UI: animated neon skyline with rain and scanlines, amber/cyan dual palette, monospace titles, sharp panel geometry, square transport keys and a slim fader seek bar
+- **v5.12** (latest) — **Tron** and **Tron: Clu** themes: a full neon Grid UI with an animated perspective floor, glowing horizon, disc-style transport controls, luminous sliders and themed cover grid placeholders
+- **v5.11** — **theme picker** replaces the old cycle button, and a new **Blade Runner** theme changes the whole UI: animated neon skyline with rain and scanlines, amber/cyan dual palette, monospace titles, sharp panel geometry, square transport keys and a slim fader seek bar
 - **v5.10** — **Smart** views (Never played, Added this month, Top 100), stereo **Balance**, a duplicate-track finder, search inside the **Queue**, fast-scroll through long lists, **Album**/**Artist** jumps from Now Playing, and a rebuilt shuffle that plays every track once before repeating; fixes auto-advance after a crossfade, repeat-one and end-of-queue playback
 - **v5.9.3** — fixes playback stopping when a song ends after a crossfade handover, so the queue keeps advancing to the next track
 - **v5.9.2** — tab strip scrolls the active view into sight, **Top** lists only tracks you have played, empty views explain what to do next, and multi-select gains a one-tap **All**
@@ -45,8 +46,8 @@ were rebuilt from their tagged commits and are debug-signed with the same key. T
 ## Included in v2
 
 ### High-end interface (v5 refresh)
-- Six complete UI moods, chosen from a preview list in the ⋯ menu: **Obsidian** (midnight glass), **Ivory** (warm editorial cream, champagne accents, serif display type and a fine gilt rule), **Aurora** (deep teal night, mint light, wide-spaced sans display), **Porcelain** (cool Apple-inspired white/gray glass, blue accent, fine separators and crisp sans type), **Glass** (iOS-inspired dark frosted material with top-lit gradient panels, luminous hairlines, cool blue/indigo gel and iOS blue accents) and **Blade Runner** (rain-soaked neon skyline, amber/cyan dual palette, scanlines, monospace titles, square transport keys and a slim fader seek bar)
-- Rebuilt around custom views instead of stock Android buttons: icon-only circular transport controls (square in Blade Runner), navigation chips and a floating glass mini player
+- Eight complete UI moods, chosen from a preview list in the ⋯ menu: **Obsidian** (midnight glass), **Ivory** (warm editorial cream, champagne accents, serif display type and a fine gilt rule), **Aurora** (deep teal night, mint light, wide-spaced sans display), **Porcelain** (cool Apple-inspired white/gray glass, blue accent, fine separators and crisp sans type), **Glass** (iOS-inspired dark frosted material with top-lit gradient panels, luminous hairlines, cool blue/indigo gel and iOS blue accents), **Blade Runner** (rain-soaked neon skyline, amber/cyan dual palette, scanlines, monospace titles, square transport keys and a slim fader seek bar), **Tron** (cyan circuits on the Grid: animated perspective floor, glowing horizon, disc transport controls and luminous meters) and **Tron: Clu** (the same Grid UI in Clu's orange)
+- Rebuilt around custom views instead of stock Android buttons: icon-only circular transport controls (square in Blade Runner, neon discs in Tron), navigation chips and a floating glass mini player
 - Immersive artwork backdrop: the current cover is blurred behind the library and the full player (Android 12+)
 - Animated ambient gradient that drifts and recolours from the cover art
 - Bottom-sheet player with rounded top corners, drag handle and slide-up motion
@@ -149,7 +150,7 @@ src/com/themusicplayer/app/
     Art.java                 embedded cover art, cache, colour extraction, rounded covers
     AmbientBackground.java   animated translucent gradient backdrop
     Glass.java               frosted-glass drawables
-    Theme.java               Obsidian / Ivory / Aurora / Porcelain / Glass / Blade Runner palettes and typography
+    Theme.java               UI palettes and typography (incl. Blade Runner, Tron, Tron: Clu)
     VisualizerView.java      optional animated spectrum bars
     MusicWidget.java         home-screen widget
     ReplayGain.java          lightweight ReplayGain tag reader

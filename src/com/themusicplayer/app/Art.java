@@ -48,7 +48,12 @@ public final class Art {
         Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
         int c1, c2, letterColor;
-        if (Theme.mode() == Theme.BLADE) {
+        if (Theme.isTron()) {
+            // Black glass with a faint circuit grid and a neon album letter.
+            c1 = Theme.isClu() ? 0xFF140602 : 0xFF020A10;
+            c2 = 0xFF010203;
+            letterColor = Theme.baseAccent();
+        } else if (Theme.mode() == Theme.BLADE) {
             // Neon-noir cover: deep teal fading to black, amber lettering.
             c1 = 0xFF0B3B3C;
             c2 = 0xFF05090B;
@@ -65,6 +70,15 @@ public final class Art {
         p.setShader(g);
         c.drawRect(0, 0, w, h, p);
         p.setShader(null);
+        if (Theme.isTron()) {
+            int accent = Theme.baseAccent();
+            Paint grid = new Paint(Paint.ANTI_ALIAS_FLAG);
+            grid.setColor(Color.argb(38, Color.red(accent), Color.green(accent),
+                    Color.blue(accent)));
+            grid.setStrokeWidth(1.5f);
+            for (int x = 0; x < w; x += 40) c.drawLine(x, 0, x, h, grid);
+            for (int y = 0; y < h; y += 40) c.drawLine(0, y, w, y, grid);
+        }
         p.setColor(letterColor);
         p.setTextAlign(Paint.Align.CENTER);
         p.setTextSize(120);

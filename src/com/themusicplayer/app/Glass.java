@@ -16,10 +16,14 @@ public final class Glass {
 
     private static boolean glass() { return Theme.mode() == Theme.GLASS; }
     private static boolean blade() { return Theme.mode() == Theme.BLADE; }
+    private static boolean tron() { return Theme.isTron(); }
+    private static boolean clu() { return Theme.isClu(); }
 
-    /** Blade Runner uses near-square geometry; other themes keep their rounded corners. */
+    /** Blade uses near-square geometry, Tron a small chamfer, other themes keep their radius. */
     private static float radius(float value) {
-        return blade() ? Math.max(2f, value * 0.12f) : value;
+        if (blade()) return Math.max(2f, value * 0.12f);
+        if (tron()) return Math.max(3f, value * 0.32f);
+        return value;
     }
 
     private static int mix(int a, int b, float t) {
@@ -32,7 +36,7 @@ public final class Glass {
     private static int light(int c, float t) { return mix(c, 0xFFFFFFFF, t); }
     private static int dark(int c, float t) { return mix(c, 0xFF000000, t); }
 
-    /** Base surface: a teal-to-black data panel in Blade, frosted glass, or flat fill. */
+    /** Base surface: a scanner panel in Blade, a lit circuit panel in Tron, frosted glass, or flat. */
     private static GradientDrawable surface(float radius) {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
@@ -41,6 +45,12 @@ public final class Glass {
             // A faint neon wash from the left edge reads like a scanner strip.
             d.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
             d.setColors(new int[]{0x1F2EE6D6, 0x0A04070A});
+        } else if (tron()) {
+            int a = Theme.baseAccent();
+            d.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
+            d.setColors(new int[]{
+                    Color.argb(34, Color.red(a), Color.green(a), Color.blue(a)),
+                    Color.argb(8, Color.red(a), Color.green(a), Color.blue(a))});
         } else if (glass()) {
             d.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
             d.setColors(new int[]{Theme.glassTop(), Theme.glassBottom()});
@@ -58,6 +68,9 @@ public final class Glass {
         d.setCornerRadius(radius(radius));
         int r = Color.red(accent), g = Color.green(accent), b = Color.blue(accent);
         if (glass()) {
+            d.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
+            d.setColors(new int[]{Color.argb(alphaTop, r, g, b), Color.argb(alphaBottom, r, g, b)});
+        } else if (tron()) {
             d.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
             d.setColors(new int[]{Color.argb(alphaTop, r, g, b), Color.argb(alphaBottom, r, g, b)});
         } else if (blade()) {
@@ -78,6 +91,11 @@ public final class Glass {
     public static GradientDrawable card(int accent, float radius) {
         if (glass()) return tinted(accent, radius, 52, 24, Theme.accentCardStroke(accent));
         if (blade()) return tinted(accent, radius, 34, 12, Theme.accentCardStroke(accent));
+        if (tron()) {
+            GradientDrawable d = tinted(accent, radius, 40, 14, Theme.accentCardStroke(accent));
+            d.setStroke(1, Theme.accentCardStroke(accent));
+            return d;
+        }
         GradientDrawable d = surface(radius);
         d.setColor(Theme.accentCardFill(accent));
         d.setStroke(1, Theme.accentCardStroke(accent));
@@ -87,6 +105,14 @@ public final class Glass {
     /** Stronger card for the currently playing row. */
     public static GradientDrawable activeCard(int accent, float radius) {
         if (glass()) return tinted(accent, radius, 112, 62, Theme.activeCardStroke(accent));
+        if (tron()) {
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.RECTANGLE);
+            d.setCornerRadius(radius(radius));
+            d.setColor(Theme.activeCardFill(accent));
+            d.setStroke(2, Theme.activeCardStroke(accent));
+            return d;
+        }
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
         d.setCornerRadius(radius(radius));
@@ -98,7 +124,7 @@ public final class Glass {
     public static GradientDrawable pill(int accent) {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
-        d.setCornerRadius(blade() ? 3f : 999f);
+        d.setCornerRadius(blade() ? 3f : (tron() ? 6f : 999f));
         if (glass()) {
             d.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
             d.setColors(new int[]{Theme.glassTop(), Theme.glassBottom()});
@@ -114,14 +140,14 @@ public final class Glass {
         if (selected) {
             GradientDrawable d = new GradientDrawable();
             d.setShape(GradientDrawable.RECTANGLE);
-            d.setCornerRadius(blade() ? 3f : 999f);
+            d.setCornerRadius(blade() ? 3f : (tron() ? 6f : 999f));
             d.setColor(accent);
             d.setStroke(1, Theme.chipStroke(true, accent));
             return d;
         }
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
-        d.setCornerRadius(blade() ? 3f : 999f);
+        d.setCornerRadius(blade() ? 3f : (tron() ? 6f : 999f));
         if (glass()) {
             d.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
             d.setColors(new int[]{Theme.glassTop(), Theme.glassBottom()});
@@ -132,8 +158,24 @@ public final class Glass {
         return d;
     }
 
-    /** Transport button: circular everywhere except Blade, which uses a square key. */
-    public static GradientDrawable circle(boolean filled, int accent) {
+    /** Transport button: circular Tron discs, square Blade keys, circles elsewhere. */
+    public static Drawable circle(boolean filled, int accent) {
+        if (tron()) {
+            GradientDrawable disc = new GradientDrawable();
+            disc.setShape(GradientDrawable.OVAL);
+            disc.setColor(Theme.circleFill(filled, accent));
+            disc.setStroke(2, Theme.circleStroke(filled, accent));
+            GradientDrawable ring = new GradientDrawable();
+            ring.setShape(GradientDrawable.OVAL);
+            ring.setColor(Color.TRANSPARENT);
+            ring.setStroke(1, filled
+                    ? Color.argb(120, 255, 255, 255)
+                    : (clu() ? 0x66FFD9A8 : 0x6600E5FF));
+            LayerDrawable layers = new LayerDrawable(new Drawable[]{disc, ring});
+            layers.setLayerInset(1, 6, 6, 6, 6);
+            return layers;
+        }
+
         GradientDrawable d = new GradientDrawable();
         d.setShape(blade() ? GradientDrawable.RECTANGLE : GradientDrawable.OVAL);
         if (blade()) d.setCornerRadius(12f);
@@ -149,11 +191,11 @@ public final class Glass {
         return d;
     }
 
-    /** Bottom sheet with rounded top corners (square in Blade). */
+    /** Bottom sheet with rounded top corners (square in Blade, a small chamfer in Tron). */
     public static GradientDrawable sheet(float radius) {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
-        float r = blade() ? 0f : radius;
+        float r = blade() ? 0f : (tron() ? 8f : radius);
         d.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
         if (glass()) {
             d.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
@@ -183,6 +225,10 @@ public final class Glass {
         if (blade()) {
             d.setColors(new int[]{0xF5081013, 0xF5030507});
             d.setStroke(1, Color.argb(90, 46, 230, 214));
+        } else if (tron()) {
+            int a = Theme.baseAccent();
+            d.setColors(new int[]{0xF5050A0E, 0xF5010305});
+            d.setStroke(1, Color.argb(120, Color.red(a), Color.green(a), Color.blue(a)));
         } else if (glass()) {
             d.setColors(new int[]{0xF617263A, 0xF50A121D});
             d.setStroke(1, Color.argb(150, 190, 220, 255));
@@ -199,32 +245,55 @@ public final class Glass {
     public static Drawable sliderTrack(int accent, int radius) {
         GradientDrawable bevel = new GradientDrawable();
         bevel.setShape(GradientDrawable.RECTANGLE);
-        bevel.setCornerRadius(blade() ? 1f : radius);
+        bevel.setCornerRadius(blade() ? 1f : (tron() ? 3f : radius));
         bevel.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
-        bevel.setColors(blade()
+        bevel.setColors(tron()
+                ? new int[]{0xFF05090C, 0xFF122027}
+                : (blade()
                 ? new int[]{0xFF0A1215, 0xFF1B2E31}
                 : (glass()
                 ? new int[]{0xFF050A11, 0xFF26374C}
-                : new int[]{0xFFB7C2D1, 0xFFF8FAFD}));
-        bevel.setStroke(1, blade() ? Color.argb(90, 46, 230, 214)
-                : (glass() ? Color.argb(140, 190, 220, 255) : 0x33000000));
+                : new int[]{0xFFB7C2D1, 0xFFF8FAFD})));
+        bevel.setStroke(1, tron()
+                ? Color.argb(115, Color.red(accent), Color.green(accent), Color.blue(accent))
+                : (blade() ? Color.argb(90, 46, 230, 214)
+                : (glass() ? Color.argb(140, 190, 220, 255) : 0x33000000)));
 
         GradientDrawable groove = new GradientDrawable();
         groove.setShape(GradientDrawable.RECTANGLE);
-        groove.setCornerRadius(blade() ? 1f : radius);
+        groove.setCornerRadius(blade() ? 1f : (tron() ? 3f : radius));
         groove.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
-        groove.setColors(blade()
+        groove.setColors(tron()
+                ? new int[]{0xFF010203, 0xFF060D10}
+                : (blade()
                 ? new int[]{0xFF020506, 0xFF0B1416}
                 : (glass()
                 ? new int[]{0xFF01050A, 0xFF0D1825}
-                : new int[]{0xFFC6D0DD, 0xFFEDF1F7}));
+                : new int[]{0xFFC6D0DD, 0xFFEDF1F7})));
 
         return new LayerDrawable(new Drawable[]{
                 bevel, new InsetDrawable(groove, 2, 2, 2, 2)});
     }
 
-    /** Rounded, top-lit accent fill with a specular strip and a clip for SeekBar. */
+    /** Accent fill for the SeekBar, with a neon glow in Tron. */
     public static Drawable sliderProgress(int accent, int radius) {
+        if (tron()) {
+            int r = Color.red(accent), g = Color.green(accent), b = Color.blue(accent);
+            GradientDrawable glow = new GradientDrawable();
+            glow.setShape(GradientDrawable.RECTANGLE);
+            glow.setCornerRadius(5f);
+            glow.setColor(Color.argb(80, r, g, b));
+
+            GradientDrawable core = new GradientDrawable();
+            core.setShape(GradientDrawable.RECTANGLE);
+            core.setCornerRadius(2f);
+            core.setColor(light(accent, 0.35f));
+
+            LayerDrawable layers = new LayerDrawable(new Drawable[]{
+                    band(glow, 12), band(core, 4)});
+            return new ClipDrawable(layers, Gravity.START, ClipDrawable.HORIZONTAL);
+        }
+
         // Blade Runner runs a flat amber meter under cyan controls.
         int fill = blade() ? 0xFFFFB000 : accent;
         GradientDrawable body = new GradientDrawable();
@@ -248,8 +317,30 @@ public final class Glass {
         return new ClipDrawable(layers, Gravity.START, ClipDrawable.HORIZONTAL);
     }
 
-    /** Raised thumb with a shadow, dark rim, gradient body and specular dot. */
+    /** Raised thumb: a neon-rimmed disc in Tron, a fader in Blade, a glossy knob elsewhere. */
     public static Drawable sliderThumb(int accent, int size) {
+        if (tron()) {
+            int r = Color.red(accent), g = Color.green(accent), b = Color.blue(accent);
+            GradientDrawable halo = new GradientDrawable();
+            halo.setShape(GradientDrawable.OVAL);
+            halo.setColor(Color.argb(70, r, g, b));
+
+            GradientDrawable disc = new GradientDrawable();
+            disc.setShape(GradientDrawable.OVAL);
+            disc.setColor(Color.argb(235, 3, 8, 12));
+            disc.setStroke(2, Color.argb(235, r, g, b));
+
+            GradientDrawable hub = new GradientDrawable();
+            hub.setShape(GradientDrawable.OVAL);
+            hub.setColor(accent);
+
+            LayerDrawable layers = new LayerDrawable(
+                    new Drawable[]{halo, disc, hub});
+            layers.setLayerInset(1, 2, 2, 2, 2);
+            layers.setLayerInset(2, size / 3, size / 3, size / 3, size / 3);
+            return new SizedDrawable(layers, size, size);
+        }
+
         if (blade()) {
             // A slim fader bar instead of a round knob.
             GradientDrawable glow = new GradientDrawable();

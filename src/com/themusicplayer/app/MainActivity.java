@@ -276,10 +276,10 @@ public class MainActivity extends Activity {
     }
 
     private TextView section(String text) {
-        boolean blade = Theme.mode() == Theme.BLADE;
-        TextView tv = label(blade ? text + " //" : text, 10, Theme.section());
-        tv.setLetterSpacing(blade ? 0.3f : 0.2f);
-        if (blade) tv.setTypeface(Theme.display());
+        boolean techno = Theme.techno();
+        TextView tv = label(techno ? text + " //" : text, 10, Theme.section());
+        tv.setLetterSpacing(techno ? 0.3f : 0.2f);
+        if (techno) tv.setTypeface(Theme.display());
         return tv;
     }
 
@@ -330,6 +330,17 @@ public class MainActivity extends Activity {
     }
 
     private void styleSeek(SeekBar bar) {
+        if (Theme.isTron()) {
+            // Neon meter with a glowing disc thumb.
+            bar.setProgressTintList(null);
+            bar.setThumbTintList(null);
+            bar.setBackground(Glass.band(Glass.sliderTrack(currentAccent, dp(2)), dp(8)));
+            bar.setProgressDrawable(
+                    Glass.band(Glass.sliderProgress(currentAccent, dp(2)), dp(14)));
+            bar.setThumb(Glass.sliderThumb(currentAccent, dp(26)));
+            bar.setSplitTrack(false);
+            return;
+        }
         if (Theme.mode() == Theme.BLADE) {
             // Slim amber fader with a square thumb instead of the stock round knob.
             bar.setProgressTintList(null);
@@ -463,8 +474,10 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         texts.setPadding(dp(8), 0, dp(8), 0);
         TextView title = label(name, 15, Theme.textPrimary());
-        if (index == Theme.BLADE) title.setTypeface(Theme.display());
-        title.setLetterSpacing(index == Theme.BLADE ? 0.08f : 0f);
+        if (index == Theme.BLADE || index == Theme.TRON || index == Theme.TRON_CLU)
+            title.setTypeface(Theme.display());
+        title.setLetterSpacing(index == Theme.BLADE || index == Theme.TRON
+                || index == Theme.TRON_CLU ? 0.08f : 0f);
         texts.addView(title);
         texts.addView(label(themeHint(index), 11, Theme.sub()));
         r.addView(texts);
@@ -493,6 +506,8 @@ public class MainActivity extends Activity {
             case Theme.PORCELAIN: return "Crisp light blue";
             case Theme.GLASS: return "Frosted iOS-style panels";
             case Theme.BLADE: return "Neon rain, amber horizon, monospace";
+            case Theme.TRON: return "Cyan circuits on the Grid";
+            case Theme.TRON_CLU: return "Clu's orange circuits";
             default: return "Deep blue-black with a cool accent";
         }
     }
@@ -560,17 +575,18 @@ public class MainActivity extends Activity {
         titles.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         titles.addView(section("YOUR LIBRARY"));
-        boolean blade = Theme.mode() == Theme.BLADE;
-        TextView brand = label(blade ? "THE MUSIC PLAYER" : "The music player", 22,
+        boolean techno = Theme.techno();
+        TextView brand = label(techno ? "THE MUSIC PLAYER" : "The music player", 22,
                 Theme.textPrimary());
         brand.setTypeface(Theme.display());
         brand.setLetterSpacing(Theme.brandSpacing());
         titles.addView(brand);
-        if (blade) {
-            TextView tagline = label("NEXUS AUDIO SYSTEM // 2049", 9, Theme.section());
-            tagline.setLetterSpacing(0.3f);
-            tagline.setTypeface(Theme.display());
-            titles.addView(tagline);
+        String tagline = Theme.tagline();
+        if (tagline != null) {
+            TextView tag = label(tagline, 9, Theme.section());
+            tag.setLetterSpacing(0.3f);
+            tag.setTypeface(Theme.display());
+            titles.addView(tag);
         }
         header.addView(titles);
         gridToggle = iconButton(gridMode ? "☰" : "▦", 17, false, v -> {
@@ -582,8 +598,8 @@ public class MainActivity extends Activity {
         header.addView(iconButton("⋯", 19, false, v -> showMainMenu(v)));
         content.addView(header);
 
-        // A fine rule is the signature of the light themes, Glass and Blade.
-        if (Theme.isLight() || Theme.mode() == Theme.GLASS || Theme.mode() == Theme.BLADE) {
+        // A fine rule is the signature of the light themes, Glass and the neon themes.
+        if (Theme.isLight() || Theme.mode() == Theme.GLASS || Theme.techno()) {
             View rule = new View(this);
             rule.setBackgroundColor(Theme.rule());
             LinearLayout.LayoutParams ruleParams = new LinearLayout.LayoutParams(
@@ -600,9 +616,12 @@ public class MainActivity extends Activity {
         searchBar.setGravity(Gravity.CENTER_VERTICAL);
         searchBar.addView(label("⌕", 18, Theme.icon()));
         searchBox = new EditText(this);
-        searchBox.setHint(Theme.mode() == Theme.BLADE
-                ? "SEARCH // SONGS, ARTISTS, ALBUMS"
-                : "Search songs, artists, albums, folders");
+        String searchHint;
+        if (Theme.isClu()) searchHint = "SEARCH // CLU NETWORK";
+        else if (Theme.isTron()) searchHint = "SEARCH // THE GRID";
+        else if (Theme.mode() == Theme.BLADE) searchHint = "SEARCH // SONGS, ARTISTS, ALBUMS";
+        else searchHint = "Search songs, artists, albums, folders";
+        searchBox.setHint(searchHint);
         searchBox.setTextColor(Theme.textPrimary());
         searchBox.setHintTextColor(Theme.hint());
         searchBox.setBackground(null);
@@ -2619,7 +2638,7 @@ public class MainActivity extends Activity {
     private void about() {
         new AlertDialog.Builder(this).setTitle("The music player")
                 .setMessage("An original, offline music player.\n\n"
-                        + "High-end translucent UI with Obsidian, Ivory, Aurora, Porcelain, Glass and Blade Runner themes, "
+                        + "High-end translucent UI with Obsidian, Ivory, Aurora, Porcelain, Glass, Blade Runner, Tron and Tron: Clu themes, "
                         + "optional spectrum visualizer, animated ambient backgrounds, "
                         + "album art, crossfade, ReplayGain, EQ, bass, loudness, playlists with M3U/PLS "
                         + "import and M3U export, favourites, recently added and most played views, "
