@@ -124,36 +124,49 @@ public class AmbientBackground extends View {
         c.drawRect(0, 0, w, h, paint);
 
         int accent = Theme.baseAccent();
+        int secondary = Theme.isLegacy() ? 0xFFFF9E00 : accent;
         int r = Color.red(accent), g = Color.green(accent), b = Color.blue(accent);
+        int sr = Color.red(secondary), sg = Color.green(secondary), sb = Color.blue(secondary);
         float horizon = h * 0.72f;
 
-        // Glow pooling on the horizon.
-        paint.setShader(new RadialGradient(w * 0.5f, horizon, w * 0.78f,
-                new int[]{Color.argb(78, r, g, b), Color.argb(22, r, g, b), 0x00000000},
-                new float[]{0f, 0.38f, 1f}, Shader.TileMode.CLAMP));
-        c.drawRect(0, horizon - h * 0.28f, w, horizon + h * 0.14f, paint);
+        if (Theme.isLegacy()) {
+            // Cyan and orange light pooling on opposite sides of the horizon.
+            paint.setShader(new RadialGradient(w * 0.34f, horizon, w * 0.55f,
+                    new int[]{Color.argb(70, r, g, b), 0x00000000},
+                    new float[]{0f, 1f}, Shader.TileMode.CLAMP));
+            c.drawRect(0, horizon - h * 0.28f, w, horizon + h * 0.14f, paint);
+            paint.setShader(new RadialGradient(w * 0.66f, horizon, w * 0.55f,
+                    new int[]{Color.argb(70, sr, sg, sb), 0x00000000},
+                    new float[]{0f, 1f}, Shader.TileMode.CLAMP));
+            c.drawRect(0, horizon - h * 0.28f, w, horizon + h * 0.14f, paint);
+        } else {
+            paint.setShader(new RadialGradient(w * 0.5f, horizon, w * 0.78f,
+                    new int[]{Color.argb(78, r, g, b), Color.argb(22, r, g, b), 0x00000000},
+                    new float[]{0f, 0.38f, 1f}, Shader.TileMode.CLAMP));
+            c.drawRect(0, horizon - h * 0.28f, w, horizon + h * 0.14f, paint);
+        }
 
         // Distant disc ring.
         paint.setShader(null);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(1.5f);
-        paint.setColor(Color.argb(46, r, g, b));
+        paint.setColor(Color.argb(46, sr, sg, sb));
         float sunR = Math.min(w, h) * 0.16f;
         c.drawCircle(w * 0.5f, horizon - sunR * 0.55f, sunR, paint);
         paint.setStyle(Paint.Style.FILL);
 
         // Layered horizon line for a soft neon bloom.
         for (int i = 3; i >= 1; i--) {
-            paint.setColor(Color.argb(14 * i, r, g, b));
+            paint.setColor(Color.argb(14 * i, sr, sg, sb));
             paint.setStrokeWidth(i * 3f);
             c.drawLine(0, horizon, w, horizon, paint);
         }
         paint.setStrokeWidth(1.5f);
-        paint.setColor(Color.argb(205, r, g, b));
+        paint.setColor(Color.argb(205, sr, sg, sb));
         c.drawLine(0, horizon, w, horizon, paint);
         paint.setStrokeWidth(1f);
 
-        // Perspective floor grid.
+        // Perspective floor grid: cyan depth lines, orange rows in Legacy.
         int vLines = 11;
         paint.setColor(Color.argb(52, r, g, b));
         for (int i = -vLines; i <= vLines; i++) {
@@ -168,7 +181,7 @@ public class AmbientBackground extends View {
         for (int i = 0; i < rows; i++) {
             float t = ((i + scroll) % rows) / (float) rows;
             float y = horizon + floor * (float) Math.pow(t, 2.3f);
-            paint.setColor(Color.argb((int) (18 + 78 * t), r, g, b));
+            paint.setColor(Color.argb((int) (18 + 78 * t), sr, sg, sb));
             c.drawLine(0, y, w, y, paint);
         }
 

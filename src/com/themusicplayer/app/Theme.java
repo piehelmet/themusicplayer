@@ -19,10 +19,11 @@ public final class Theme {
     public static final int BLADE = 5;
     public static final int TRON = 6;
     public static final int TRON_CLU = 7;
+    public static final int TRON_LEGACY = 8;
 
     private static final String[] NAMES = {
             "Obsidian", "Ivory", "Aurora", "Porcelain", "Glass", "Blade Runner",
-            "Tron", "Tron: Clu"
+            "Tron", "Tron: Clu", "Tron: Legacy"
     };
 
     private static int mode = OBSIDIAN;
@@ -69,8 +70,9 @@ public final class Theme {
     private static boolean glass() { return mode == GLASS; }
     private static boolean blade() { return mode == BLADE; }
 
-    public static boolean isTron() { return mode == TRON || mode == TRON_CLU; }
+    public static boolean isTron() { return mode == TRON || mode == TRON_CLU || mode == TRON_LEGACY; }
     public static boolean isClu() { return mode == TRON_CLU; }
+    public static boolean isLegacy() { return mode == TRON_LEGACY; }
     private static boolean tron() { return isTron(); }
     /** Themes that use monospace, uppercase chrome and neon geometry. */
     public static boolean techno() { return blade() || tron(); }
@@ -89,6 +91,7 @@ public final class Theme {
             case BLADE: return new int[]{0xFF04070A, 0xFF2EE6D6, 0xFFFFB000};
             case TRON: return new int[]{0xFF01050A, 0xFF00E5FF, 0xFFFFFFFF};
             case TRON_CLU: return new int[]{0xFF080302, 0xFFFF9E00, 0xFFFF3B30};
+            case TRON_LEGACY: return new int[]{0xFF01050A, 0xFF00E5FF, 0xFFFF9E00};
             default: return new int[]{0xFF08090E, 0xFF5B8CFF, 0xFFB06BFF};
         }
     }
@@ -122,6 +125,7 @@ public final class Theme {
     public static int baseAccent() {
         if (mode == TRON) return 0xFF00E5FF;
         if (mode == TRON_CLU) return 0xFFFF9E00;
+        if (mode == TRON_LEGACY) return 0xFF00E5FF;
         if (blade()) return 0xFF2EE6D6;
         if (glass()) return 0xFF0A84FF;
         if (coolLight()) return 0xFF2E7BFF;
@@ -133,6 +137,7 @@ public final class Theme {
     public static int root() {
         if (mode == TRON) return 0xFF01050A;
         if (mode == TRON_CLU) return 0xFF080302;
+        if (mode == TRON_LEGACY) return 0xFF01050A;
         if (blade()) return 0xFF04070A;
         if (glass()) return 0xFF0A0F18;
         if (coolLight()) return 0xFFF5F7FA;
@@ -144,6 +149,7 @@ public final class Theme {
     public static int gradientStart() {
         if (mode == TRON) return 0xFF010509;
         if (mode == TRON_CLU) return 0xFF070201;
+        if (mode == TRON_LEGACY) return 0xFF010509;
         if (blade()) return 0xFF03060A;
         if (glass()) return 0xFF08111C;
         if (coolLight()) return 0xFFFCFDFF;
@@ -155,6 +161,7 @@ public final class Theme {
     public static int gradientEnd() {
         if (mode == TRON) return 0xFF071A24;
         if (mode == TRON_CLU) return 0xFF241006;
+        if (mode == TRON_LEGACY) return 0xFF1A0F06;
         if (blade()) return 0xFF0A1A1E;
         if (glass()) return 0xFF111C2B;
         if (coolLight()) return 0xFFE6ECF5;
@@ -218,6 +225,7 @@ public final class Theme {
     /** Unmistakable tint for the currently playing row in every theme. */
     public static int activeCardFill(int accent) {
         int r = Color.red(accent), g = Color.green(accent), b = Color.blue(accent);
+        if (isLegacy()) return Color.argb(54, 255, 158, 0);
         if (tron()) return Color.argb(52, r, g, b);
         if (blade()) return Color.argb(46, 255, 176, 0);
         if (glass()) return Color.argb(80, r, g, b);
@@ -228,6 +236,7 @@ public final class Theme {
 
     public static int activeCardStroke(int accent) {
         int r = Color.red(accent), g = Color.green(accent), b = Color.blue(accent);
+        if (isLegacy()) return Color.argb(235, 255, 158, 0);
         if (tron()) return Color.argb(235, r, g, b);
         if (blade()) return Color.argb(215, 255, 176, 0);
         if (glass()) return Color.argb(220, r, g, b);
@@ -237,7 +246,7 @@ public final class Theme {
     }
 
     public static int activeText() {
-        if (tron()) return isClu() ? 0xFFFFD08A : 0xFFB9FBFF;
+        if (tron()) return isClu() || isLegacy() ? 0xFFFFD08A : 0xFFB9FBFF;
         if (blade()) return 0xFFFFC46B;
         if (glass()) return 0xFF8CCBFF;
         if (warmLight()) return 0xFF79521A;
@@ -311,6 +320,7 @@ public final class Theme {
     public static int onAccent() {
         if (mode == TRON) return 0xFF001014;
         if (mode == TRON_CLU) return 0xFF1A0A00;
+        if (mode == TRON_LEGACY) return 0xFF001014;
         if (blade()) return 0xFF04100F;
         if (glass() || coolLight()) return 0xFFFFFFFF;
         if (warmLight() || mode == AURORA) return 0xFF06231E;
@@ -320,6 +330,7 @@ public final class Theme {
     public static int textPrimary() {
         if (mode == TRON) return 0xFFEAFDFF;
         if (mode == TRON_CLU) return 0xFFFFF4E6;
+        if (mode == TRON_LEGACY) return 0xFFEAFDFF;
         if (blade()) return 0xFFE8FFFB;
         if (glass()) return 0xFFFFFFFF;
         if (coolLight()) return 0xFF1C2026;
@@ -331,6 +342,7 @@ public final class Theme {
     public static int sub() {
         if (mode == TRON) return 0xFF8FD9E8;
         if (mode == TRON_CLU) return 0xFFE0B27A;
+        if (mode == TRON_LEGACY) return 0xFF9FD9E8;
         if (blade()) return 0xFF93CFC9;
         if (glass()) return 0xFFB7C6DA;
         if (coolLight()) return 0xFF5A6473;
@@ -342,6 +354,7 @@ public final class Theme {
     public static int muted() {
         if (mode == TRON) return 0xFF54808D;
         if (mode == TRON_CLU) return 0xFF8F6A44;
+        if (mode == TRON_LEGACY) return 0xFF5F7F8C;
         if (blade()) return 0xFF5E8B86;
         if (glass()) return 0xFF8A9BB2;
         if (coolLight()) return 0xFF8B95A5;
@@ -353,6 +366,7 @@ public final class Theme {
     public static int section() {
         if (mode == TRON) return 0xFF00E5FF;
         if (mode == TRON_CLU) return 0xFFFFB000;
+        if (mode == TRON_LEGACY) return 0xFFFF9E00;
         if (blade()) return 0xFFFFB000;
         if (glass()) return 0xFF6BB6FF;
         if (coolLight()) return 0xFF2E7BFF;
@@ -374,6 +388,7 @@ public final class Theme {
     public static int hint() {
         if (mode == TRON) return 0xFF5F95A3;
         if (mode == TRON_CLU) return 0xFF9A7448;
+        if (mode == TRON_LEGACY) return 0xFF6F8F9C;
         if (blade()) return 0xFF6E9A95;
         if (glass()) return 0xFF7E90A8;
         if (coolLight()) return 0xFF9AA4B2;
@@ -385,6 +400,7 @@ public final class Theme {
     public static int lyrics() {
         if (mode == TRON) return 0xFFD8FAFF;
         if (mode == TRON_CLU) return 0xFFFFF0DC;
+        if (mode == TRON_LEGACY) return 0xFFE6FBFF;
         if (blade()) return 0xFFD8FFF9;
         if (glass()) return 0xFFE4EEFB;
         if (coolLight()) return 0xFF2C333D;
@@ -396,6 +412,7 @@ public final class Theme {
     public static int sheetFill() {
         if (mode == TRON) return 0xF5010509;
         if (mode == TRON_CLU) return 0xF5080302;
+        if (mode == TRON_LEGACY) return 0xF5010509;
         if (blade()) return 0xF5070B0F;
         if (glass()) return 0xF20C1521;
         if (coolLight()) return 0xFAF7F9FC;
@@ -416,6 +433,7 @@ public final class Theme {
     }
 
     public static int handle() {
+        if (isLegacy()) return Color.argb(205, 255, 158, 0);
         if (tron()) return Color.argb(205, Color.red(baseAccent()),
                 Color.green(baseAccent()), Color.blue(baseAccent()));
         if (blade()) return Color.argb(190, 255, 176, 0);

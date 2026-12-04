@@ -18,6 +18,7 @@ public final class Glass {
     private static boolean blade() { return Theme.mode() == Theme.BLADE; }
     private static boolean tron() { return Theme.isTron(); }
     private static boolean clu() { return Theme.isClu(); }
+    private static boolean legacy() { return Theme.isLegacy(); }
 
     /** Blade uses near-square geometry, Tron a small chamfer, other themes keep their radius. */
     private static float radius(float value) {
@@ -169,8 +170,9 @@ public final class Glass {
             ring.setShape(GradientDrawable.OVAL);
             ring.setColor(Color.TRANSPARENT);
             ring.setStroke(1, filled
-                    ? Color.argb(120, 255, 255, 255)
-                    : (clu() ? 0x66FFD9A8 : 0x6600E5FF));
+                    ? (legacy() ? 0xAAFF9E00 : Color.argb(120, 255, 255, 255))
+                    : (legacy() ? 0x66FF9E00
+                    : (clu() ? 0x66FFD9A8 : 0x6600E5FF)));
             LayerDrawable layers = new LayerDrawable(new Drawable[]{disc, ring});
             layers.setLayerInset(1, 6, 6, 6, 6);
             return layers;
@@ -278,16 +280,24 @@ public final class Glass {
     /** Accent fill for the SeekBar, with a neon glow in Tron. */
     public static Drawable sliderProgress(int accent, int radius) {
         if (tron()) {
-            int r = Color.red(accent), g = Color.green(accent), b = Color.blue(accent);
             GradientDrawable glow = new GradientDrawable();
             glow.setShape(GradientDrawable.RECTANGLE);
             glow.setCornerRadius(5f);
-            glow.setColor(Color.argb(80, r, g, b));
-
             GradientDrawable core = new GradientDrawable();
             core.setShape(GradientDrawable.RECTANGLE);
             core.setCornerRadius(2f);
-            core.setColor(light(accent, 0.35f));
+
+            if (legacy()) {
+                // Dual neon meter: orange at the start, cyan at the finish.
+                glow.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+                glow.setColors(new int[]{0x50FF9E00, 0x5000E5FF});
+                core.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+                core.setColors(new int[]{light(0xFFFF9E00, 0.35f), light(0xFF00E5FF, 0.35f)});
+            } else {
+                int r = Color.red(accent), g = Color.green(accent), b = Color.blue(accent);
+                glow.setColor(Color.argb(80, r, g, b));
+                core.setColor(light(accent, 0.35f));
+            }
 
             LayerDrawable layers = new LayerDrawable(new Drawable[]{
                     band(glow, 12), band(core, 4)});
@@ -320,7 +330,9 @@ public final class Glass {
     /** Raised thumb: a neon-rimmed disc in Tron, a fader in Blade, a glossy knob elsewhere. */
     public static Drawable sliderThumb(int accent, int size) {
         if (tron()) {
-            int r = Color.red(accent), g = Color.green(accent), b = Color.blue(accent);
+            int rim = legacy() ? 0xFFFF9E00 : accent;
+            int hubColor = legacy() ? 0xFF00E5FF : accent;
+            int r = Color.red(rim), g = Color.green(rim), b = Color.blue(rim);
             GradientDrawable halo = new GradientDrawable();
             halo.setShape(GradientDrawable.OVAL);
             halo.setColor(Color.argb(70, r, g, b));
@@ -332,7 +344,7 @@ public final class Glass {
 
             GradientDrawable hub = new GradientDrawable();
             hub.setShape(GradientDrawable.OVAL);
-            hub.setColor(accent);
+            hub.setColor(hubColor);
 
             LayerDrawable layers = new LayerDrawable(
                     new Drawable[]{halo, disc, hub});

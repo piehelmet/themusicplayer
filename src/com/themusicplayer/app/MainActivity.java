@@ -121,6 +121,7 @@ public class MainActivity extends Activity {
     private SeekBar fullSeek;
     private ImageView miniArt, fullArt, blurredArt, backdropArt;
     private View miniProgress;
+    private View crtOverlay;
     private final List<TextView> tabChips = new ArrayList<>();
     private String artPathKey = "";
     private ValueAnimator accentAnimator;
@@ -540,6 +541,7 @@ public class MainActivity extends Activity {
             case Theme.BLADE: return "Neon rain, amber horizon, monospace";
             case Theme.TRON: return "Cyan circuits on the Grid";
             case Theme.TRON_CLU: return "Clu's orange circuits";
+            case Theme.TRON_LEGACY: return "Cyan and orange with CRT scanlines";
             default: return "Deep blue-black with a cool accent";
         }
     }
@@ -610,8 +612,9 @@ public class MainActivity extends Activity {
         LinearLayout badge = row(LinearLayout.HORIZONTAL);
         badge.setGravity(Gravity.CENTER);
         int crestAccent = Theme.baseAccent();
+        int badgeAccent = Theme.isLegacy() ? 0xFFFF9E00 : crestAccent;
         badge.setBackground(Theme.techno()
-                ? Glass.card(crestAccent, dp(18))
+                ? Glass.card(badgeAccent, dp(18))
                 : Glass.card(dp(18)));
         badge.setPadding(dp(9), dp(9), dp(9), dp(9));
         LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(dp(82), dp(82));
@@ -654,6 +657,7 @@ public class MainActivity extends Activity {
         searchBox = new EditText(this);
         String searchHint;
         if (Theme.isClu()) searchHint = "SEARCH // CLU NETWORK";
+        else if (Theme.isLegacy()) searchHint = "SEARCH // LEGACY GRID";
         else if (Theme.isTron()) searchHint = "SEARCH // THE GRID";
         else if (Theme.mode() == Theme.BLADE) searchHint = "SEARCH // SONGS, ARTISTS, ALBUMS";
         else searchHint = "Search songs, artists, albums, folders";
@@ -866,6 +870,13 @@ public class MainActivity extends Activity {
         root.addView(content, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         buildPlayerOverlay(root);
+        if (Theme.isLegacy()) {
+            crtOverlay = new CrtOverlay(this);
+            root.addView(crtOverlay, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            crtOverlay = null;
+        }
         setContentView(root);
         updateTabs();
         applyVisualizerState();
@@ -2675,7 +2686,7 @@ public class MainActivity extends Activity {
     private void about() {
         new AlertDialog.Builder(this).setTitle("The music player")
                 .setMessage("An original, offline music player.\n\n"
-                        + "High-end translucent UI with Obsidian, Ivory, Aurora, Porcelain, Glass, Blade Runner, Tron and Tron: Clu themes, "
+                        + "High-end translucent UI with Obsidian, Ivory, Aurora, Porcelain, Glass, Blade Runner, Tron, Tron: Clu and Tron: Legacy themes, "
                         + "optional spectrum visualizer, animated ambient backgrounds, "
                         + "album art, crossfade, ReplayGain, EQ, bass, loudness, playlists with M3U/PLS "
                         + "import and M3U export, favourites, recently added and most played views, "

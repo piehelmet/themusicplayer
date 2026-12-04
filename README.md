@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 21 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v5.14** (latest) — Tron and Tron: Clu use the bundled **Orbitron** face, and the JDK crest now recolours to each theme's ink and accent instead of sitting on a fixed black tile
+- **v5.15** (latest) — **Tron: Legacy** adds a third Grid variant that blends cyan and orange with a subtle CRT scanline/refresh overlay, dual-colour meters and an orange active row
+- **v5.14** — Tron and Tron: Clu use the bundled **Orbitron** face, and the JDK crest now recolours to each theme's ink and accent instead of sitting on a fixed black tile
 - **v5.13** — the header now uses the **JDK crest logo** instead of the app-name text, and the Tron themes drop monospace for the standard app typeface
 - **v5.12** — **Tron** and **Tron: Clu** themes: a full neon Grid UI with an animated perspective floor, glowing horizon, disc-style transport controls, luminous sliders and themed cover grid placeholders
 - **v5.11** — **theme picker** replaces the old cycle button, and a new **Blade Runner** theme changes the whole UI: animated neon skyline with rain and scanlines, amber/cyan dual palette, monospace titles, sharp panel geometry, square transport keys and a slim fader seek bar
@@ -48,7 +49,7 @@ were rebuilt from their tagged commits and are debug-signed with the same key. T
 ## Included in v2
 
 ### High-end interface (v5 refresh)
-- Eight complete UI moods, chosen from a preview list in the ⋯ menu: **Obsidian** (midnight glass), **Ivory** (warm editorial cream, champagne accents, serif display type and a fine gilt rule), **Aurora** (deep teal night, mint light, wide-spaced sans display), **Porcelain** (cool Apple-inspired white/gray glass, blue accent, fine separators and crisp sans type), **Glass** (iOS-inspired dark frosted material with top-lit gradient panels, luminous hairlines, cool blue/indigo gel and iOS blue accents), **Blade Runner** (rain-soaked neon skyline, amber/cyan dual palette, scanlines, monospace titles, square transport keys and a slim fader seek bar), **Tron** (cyan circuits on the Grid: animated perspective floor, glowing horizon, Orbitron display type, disc transport controls and luminous meters) and **Tron: Clu** (the same Grid UI in Clu's orange)
+- Nine complete UI moods, chosen from a preview list in the ⋯ menu: **Obsidian** (midnight glass), **Ivory** (warm editorial cream, champagne accents, serif display type and a fine gilt rule), **Aurora** (deep teal night, mint light, wide-spaced sans display), **Porcelain** (cool Apple-inspired white/gray glass, blue accent, fine separators and crisp sans type), **Glass** (iOS-inspired dark frosted material with top-lit gradient panels, luminous hairlines, cool blue/indigo gel and iOS blue accents), **Blade Runner** (rain-soaked neon skyline, amber/cyan dual palette, scanlines, monospace titles, square transport keys and a slim fader seek bar), **Tron** (cyan circuits on the Grid: animated perspective floor, glowing horizon, Orbitron display type, disc transport controls and luminous meters) and **Tron: Clu** (the same Grid UI in Clu's orange) and **Tron: Legacy** (cyan and orange together, a dual-colour meter, orange active row and a light CRT scanline/refresh overlay)
 - Rebuilt around custom views instead of stock Android buttons: icon-only circular transport controls (square in Blade Runner, neon discs in Tron), navigation chips and a floating glass mini player
 - Header uses the JDK crest, recoloured into each theme's ink and accent and framed by that theme's surface, instead of the app-name wordmark
 - Immersive artwork backdrop: the current cover is blurred behind the library and the full player (Android 12+)
@@ -154,6 +155,7 @@ src/com/themusicplayer/app/
     Library.java             MediaStore queries, sorting, filtering, grouping, genres
     Art.java                 embedded cover art, cache, colour extraction, rounded covers
     AmbientBackground.java   animated translucent gradient backdrop
+    CrtOverlay.java          light scanline/vignette CRT finish for Tron: Legacy
     Glass.java               frosted-glass, neon and Tron drawables
     Theme.java               UI palettes and typography (incl. Blade Runner, Tron, Tron: Clu)
     VisualizerView.java      optional animated spectrum bars
