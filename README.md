@@ -18,6 +18,7 @@ Package: `com.themusicplayer.app` · minSdk 21 · targetSdk 34
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
 - **v5.10** (latest) — **Smart** views (Never played, Added this month, Top 100), stereo **Balance**, a duplicate-track finder, search inside the **Queue**, fast-scroll through long lists, **Album**/**Artist** jumps from Now Playing, and a rebuilt shuffle that plays every track once before repeating; fixes auto-advance after a crossfade, repeat-one and end-of-queue playback
+- **v5.9.3** — fixes playback stopping when a song ends after a crossfade handover, so the queue keeps advancing to the next track
 - **v5.9.2** — tab strip scrolls the active view into sight, **Top** lists only tracks you have played, empty views explain what to do next, and multi-select gains a one-tap **All**
 - **v5.9.1** — fixes **Most played** play counts not updating until restart, and crossfade sometimes stalling at the end of a track instead of advancing
 - **v5.9** — album artist, track, disc and year metadata; Favorites, Recently added and Most played views; multi-select batch actions; M3U export with M3U/PLS import; sleep timer that fades out or stops at the end of a track; edge-to-edge layout and predictive back
