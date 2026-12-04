@@ -47,16 +47,25 @@ public final class Art {
         int w = 320, h = 320;
         Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
-        int hue = Math.abs((song == null ? "?" : song.album + song.artist).hashCode()) % 360;
-        int c1 = Color.HSVToColor(new float[]{hue, 0.45f, 0.36f});
-        int c2 = Color.HSVToColor(new float[]{(hue + 48) % 360, 0.55f, 0.16f});
+        int c1, c2, letterColor;
+        if (Theme.mode() == Theme.BLADE) {
+            // Neon-noir cover: deep teal fading to black, amber lettering.
+            c1 = 0xFF0B3B3C;
+            c2 = 0xFF05090B;
+            letterColor = 0xCCFFB000;
+        } else {
+            int hue = Math.abs((song == null ? "?" : song.album + song.artist).hashCode()) % 360;
+            c1 = Color.HSVToColor(new float[]{hue, 0.45f, 0.36f});
+            c2 = Color.HSVToColor(new float[]{(hue + 48) % 360, 0.55f, 0.16f});
+            letterColor = 0x88FFFFFF;
+        }
         android.graphics.LinearGradient g = new android.graphics.LinearGradient(
                 0, 0, w, h, c1, c2, android.graphics.Shader.TileMode.CLAMP);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         p.setShader(g);
         c.drawRect(0, 0, w, h, p);
         p.setShader(null);
-        p.setColor(0x88FFFFFF);
+        p.setColor(letterColor);
         p.setTextAlign(Paint.Align.CENTER);
         p.setTextSize(120);
         String letter = song == null ? "♫" : firstLetter(song.album);
@@ -122,6 +131,12 @@ public final class Art {
 
     public static void clear(String path) {
         if (path != null) CACHE.remove(path);
+        ROUNDED.evictAll();
+    }
+
+    /** Drops every cached cover, used after a theme change alters placeholder art. */
+    public static void clearAll() {
+        CACHE.evictAll();
         ROUNDED.evictAll();
     }
 }

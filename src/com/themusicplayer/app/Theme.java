@@ -3,52 +3,60 @@ package com.themusicplayer.app;
 import android.graphics.Color;
 import android.graphics.Typeface;
 
-/** Palettes for the five UI moods: Obsidian, Ivory, Aurora, Porcelain and Glass. */
+/** Palettes for the six UI moods: Obsidian, Ivory, Aurora, Porcelain, Glass and Blade. */
 public final class Theme {
     public static final int OBSIDIAN = 0;
     public static final int IVORY = 1;
     public static final int AURORA = 2;
     public static final int PORCELAIN = 3;
     public static final int GLASS = 4;
+    public static final int BLADE = 5;
+
+    private static final String[] NAMES = {
+            "Obsidian", "Ivory", "Aurora", "Porcelain", "Glass", "Blade Runner"
+    };
 
     private static int mode = OBSIDIAN;
 
     private Theme() {}
 
     public static void set(int value) {
-        if (value == IVORY) mode = IVORY;
-        else if (value == AURORA) mode = AURORA;
-        else if (value == PORCELAIN) mode = PORCELAIN;
-        else if (value == GLASS) mode = GLASS;
-        else mode = OBSIDIAN;
+        mode = value >= 0 && value < NAMES.length ? value : OBSIDIAN;
     }
 
     public static int mode() { return mode; }
 
-    public static int next() {
-        if (mode == OBSIDIAN) return IVORY;
-        if (mode == IVORY) return AURORA;
-        if (mode == AURORA) return PORCELAIN;
-        if (mode == PORCELAIN) return GLASS;
-        return OBSIDIAN;
-    }
+    public static int count() { return NAMES.length; }
+
+    public static String[] names() { return NAMES.clone(); }
+
+    public static int next() { return (mode + 1) % NAMES.length; }
 
     private static boolean warmLight() { return mode == IVORY; }
     private static boolean coolLight() { return mode == PORCELAIN; }
     private static boolean glass() { return mode == GLASS; }
+    private static boolean blade() { return mode == BLADE; }
 
     public static boolean isLight() { return warmLight() || coolLight(); }
 
-    public static String name() {
-        if (warmLight()) return "Ivory";
-        if (mode == AURORA) return "Aurora";
-        if (coolLight()) return "Porcelain";
-        if (glass()) return "Glass";
-        return "Obsidian";
+    public static String name() { return NAMES[mode]; }
+
+    /** Preview colours for the theme picker: background, accent, secondary. */
+    public static int[] preview(int which) {
+        switch (which) {
+            case IVORY: return new int[]{0xFFF4F0E8, 0xFF9A7642, 0xFFC9A227};
+            case AURORA: return new int[]{0xFF06171A, 0xFF5FE3C0, 0xFF3FA9FF};
+            case PORCELAIN: return new int[]{0xFFF5F7FA, 0xFF2E7BFF, 0xFF7A5CFF};
+            case GLASS: return new int[]{0xFF0A0F18, 0xFF0A84FF, 0xFF64D2FF};
+            case BLADE: return new int[]{0xFF04070A, 0xFF2EE6D6, 0xFFFFB000};
+            default: return new int[]{0xFF08090E, 0xFF5B8CFF, 0xFFB06BFF};
+        }
     }
 
     /** Keep cover art readable in light themes; pull Aurora toward its mint signature. */
     public static int accent(int fromArt) {
+        // Blade Runner keeps one neon signature instead of inheriting cover hue.
+        if (blade()) return baseAccent();
         if (fromArt == 0) return baseAccent();
         float[] hsv = new float[3];
         Color.colorToHSV(fromArt, hsv);
@@ -73,6 +81,7 @@ public final class Theme {
     }
 
     public static int baseAccent() {
+        if (blade()) return 0xFF2EE6D6;
         if (glass()) return 0xFF0A84FF;
         if (coolLight()) return 0xFF2E7BFF;
         if (warmLight()) return 0xFF9A7642;
@@ -81,6 +90,7 @@ public final class Theme {
     }
 
     public static int root() {
+        if (blade()) return 0xFF04070A;
         if (glass()) return 0xFF0A0F18;
         if (coolLight()) return 0xFFF5F7FA;
         if (warmLight()) return 0xFFF4F0E8;
@@ -89,6 +99,7 @@ public final class Theme {
     }
 
     public static int gradientStart() {
+        if (blade()) return 0xFF03060A;
         if (glass()) return 0xFF08111C;
         if (coolLight()) return 0xFFFCFDFF;
         if (warmLight()) return 0xFFF9F5EE;
@@ -97,6 +108,7 @@ public final class Theme {
     }
 
     public static int gradientEnd() {
+        if (blade()) return 0xFF0A1A1E;
         if (glass()) return 0xFF111C2B;
         if (coolLight()) return 0xFFE6ECF5;
         if (warmLight()) return 0xFFE7DDCC;
@@ -105,6 +117,7 @@ public final class Theme {
     }
 
     public static int overlay() {
+        if (blade()) return 0xF504070A;
         if (glass()) return 0xE608111C;
         if (coolLight()) return 0xEFF5F7FA;
         if (warmLight()) return 0xDFF4F0E8;
@@ -113,6 +126,7 @@ public final class Theme {
     }
 
     public static int cardFill() {
+        if (blade()) return Color.argb(18, 46, 230, 214);
         if (glass()) return Color.argb(38, 226, 240, 255);
         if (coolLight()) return 0xE8FFFFFF;
         if (warmLight()) return 0xE6FFFFFF;
@@ -121,6 +135,7 @@ public final class Theme {
     }
 
     public static int cardStroke() {
+        if (blade()) return Color.argb(58, 46, 230, 214);
         if (glass()) return Color.argb(96, 224, 240, 255);
         if (coolLight()) return 0x2A2E7BFF;
         if (warmLight()) return 0x332B2118;
@@ -136,16 +151,17 @@ public final class Theme {
 
     public static int accentCardFill(int accent) {
         int r = Color.red(accent), g = Color.green(accent), b = Color.blue(accent);
-        return Color.argb(glass() ? 36 : (isLight() ? 30 : 24), r, g, b);
+        return Color.argb(glass() ? 36 : (blade() ? 26 : (isLight() ? 30 : 24)), r, g, b);
     }
 
     public static int accentCardStroke(int accent) {
         int r = Color.red(accent), g = Color.green(accent), b = Color.blue(accent);
-        return Color.argb(glass() ? 150 : (isLight() ? 95 : 60), r, g, b);
+        return Color.argb(glass() ? 150 : (blade() ? 130 : (isLight() ? 95 : 60)), r, g, b);
     }
 
     /** Unmistakable tint for the currently playing row in every theme. */
     public static int activeCardFill(int accent) {
+        if (blade()) return Color.argb(46, 255, 176, 0);
         if (glass()) {
             int r = Color.red(accent), g = Color.green(accent), b = Color.blue(accent);
             return Color.argb(80, r, g, b);
@@ -157,6 +173,7 @@ public final class Theme {
     }
 
     public static int activeCardStroke(int accent) {
+        if (blade()) return Color.argb(215, 255, 176, 0);
         if (glass()) {
             int r = Color.red(accent), g = Color.green(accent), b = Color.blue(accent);
             return Color.argb(220, r, g, b);
@@ -168,6 +185,7 @@ public final class Theme {
     }
 
     public static int activeText() {
+        if (blade()) return 0xFFFFC46B;
         if (glass()) return 0xFF8CCBFF;
         if (warmLight()) return 0xFF79521A;
         if (coolLight()) return 0xFF1452A8;
@@ -177,6 +195,7 @@ public final class Theme {
 
     public static int chipFill(boolean selected, int accent) {
         if (selected) return accent;
+        if (blade()) return Color.argb(16, 46, 230, 214);
         if (glass()) return Color.argb(34, 255, 255, 255);
         if (coolLight()) return 0xE6FFFFFF;
         if (warmLight()) return 0xD9FFFFFF;
@@ -186,7 +205,11 @@ public final class Theme {
 
     public static int chipStroke(boolean selected, int accent) {
         int r = Color.red(accent), g = Color.green(accent), b = Color.blue(accent);
-        if (selected) return Color.argb(glass() ? 230 : 220, r, g, b);
+        if (selected) {
+            if (blade()) return 0xFFB9FFF8;
+            return Color.argb(glass() ? 230 : 220, r, g, b);
+        }
+        if (blade()) return Color.argb(72, 46, 230, 214);
         if (glass()) return Color.argb(95, 224, 240, 255);
         if (coolLight()) return Color.argb(70, 46, 123, 255);
         if (warmLight()) return 0x442B2118;
@@ -195,6 +218,7 @@ public final class Theme {
     }
 
     public static int chipText(boolean selected) {
+        if (blade()) return selected ? 0xFF04100F : 0xFFCBFFF9;
         if (glass()) return selected ? 0xFF06121F : 0xFFE8F2FF;
         if (coolLight()) return selected ? 0xFFFFFFFF : 0xFF2E3948;
         if (warmLight()) return selected ? 0xFFFFFFFF : 0xFF4A4136;
@@ -204,6 +228,7 @@ public final class Theme {
 
     public static int circleFill(boolean filled, int accent) {
         if (filled) return accent;
+        if (blade()) return Color.argb(18, 46, 230, 214);
         if (glass()) return Color.argb(30, 255, 255, 255);
         if (coolLight()) return 0xE8FFFFFF;
         if (warmLight()) return 0xCFFFFFFF;
@@ -214,6 +239,7 @@ public final class Theme {
     public static int circleStroke(boolean filled, int accent) {
         if (filled) return 0;
         int r = Color.red(accent), g = Color.green(accent), b = Color.blue(accent);
+        if (blade()) return Color.argb(115, 46, 230, 214);
         if (glass()) return Color.argb(120, r, g, b);
         if (coolLight()) return Color.argb(90, 46, 123, 255);
         if (warmLight()) return Color.argb(110, r, g, b);
@@ -222,12 +248,14 @@ public final class Theme {
     }
 
     public static int onAccent() {
+        if (blade()) return 0xFF04100F;
         if (glass() || coolLight()) return 0xFFFFFFFF;
         if (warmLight() || mode == AURORA) return 0xFF06231E;
         return 0xFF0B0D16;
     }
 
     public static int textPrimary() {
+        if (blade()) return 0xFFE8FFFB;
         if (glass()) return 0xFFFFFFFF;
         if (coolLight()) return 0xFF1C2026;
         if (warmLight()) return 0xFF25211C;
@@ -236,6 +264,7 @@ public final class Theme {
     }
 
     public static int sub() {
+        if (blade()) return 0xFF93CFC9;
         if (glass()) return 0xFFB7C6DA;
         if (coolLight()) return 0xFF5A6473;
         if (warmLight()) return 0xFF6C6155;
@@ -244,6 +273,7 @@ public final class Theme {
     }
 
     public static int muted() {
+        if (blade()) return 0xFF5E8B86;
         if (glass()) return 0xFF8A9BB2;
         if (coolLight()) return 0xFF8B95A5;
         if (warmLight()) return 0xFF988C7D;
@@ -252,6 +282,7 @@ public final class Theme {
     }
 
     public static int section() {
+        if (blade()) return 0xFFFFB000;
         if (glass()) return 0xFF6BB6FF;
         if (coolLight()) return 0xFF2E7BFF;
         if (warmLight()) return 0xFF8A6E3D;
@@ -260,6 +291,7 @@ public final class Theme {
     }
 
     public static int icon() {
+        if (blade()) return 0xFF2EE6D6;
         if (glass()) return 0xFF64B5FF;
         if (coolLight()) return 0xFF2E7BFF;
         if (warmLight()) return 0xFF9A7642;
@@ -268,6 +300,7 @@ public final class Theme {
     }
 
     public static int hint() {
+        if (blade()) return 0xFF6E9A95;
         if (glass()) return 0xFF7E90A8;
         if (coolLight()) return 0xFF9AA4B2;
         if (warmLight()) return 0xFF9C9183;
@@ -276,6 +309,7 @@ public final class Theme {
     }
 
     public static int lyrics() {
+        if (blade()) return 0xFFD8FFF9;
         if (glass()) return 0xFFE4EEFB;
         if (coolLight()) return 0xFF2C333D;
         if (warmLight()) return 0xFF4A4136;
@@ -284,6 +318,7 @@ public final class Theme {
     }
 
     public static int sheetFill() {
+        if (blade()) return 0xF5070B0F;
         if (glass()) return 0xF20C1521;
         if (coolLight()) return 0xFAF7F9FC;
         if (warmLight()) return 0xFFFBF8F2;
@@ -292,6 +327,7 @@ public final class Theme {
     }
 
     public static int sheetStroke() {
+        if (blade()) return Color.argb(90, 46, 230, 214);
         if (glass()) return Color.argb(120, 225, 240, 255);
         if (coolLight()) return 0x332E7BFF;
         if (warmLight()) return 0x332B2118;
@@ -300,6 +336,7 @@ public final class Theme {
     }
 
     public static int handle() {
+        if (blade()) return Color.argb(190, 255, 176, 0);
         if (glass()) return Color.argb(170, 225, 240, 255);
         if (coolLight()) return 0x662E7BFF;
         if (warmLight()) return 0x668A6E3D;
@@ -308,6 +345,7 @@ public final class Theme {
     }
 
     public static int rule() {
+        if (blade()) return Color.argb(52, 46, 230, 214);
         if (glass()) return Color.argb(60, 225, 240, 255);
         if (coolLight()) return 0x222E7BFF;
         if (warmLight()) return 0x338A6E3D;
@@ -316,6 +354,7 @@ public final class Theme {
     }
 
     public static int orbAlpha(int index) {
+        if (blade()) return 0;
         if (glass()) return index == 0 ? 110 : 85;
         if (coolLight()) return index == 0 ? 44 : 34;
         if (warmLight()) return index == 0 ? 80 : 62;
@@ -323,6 +362,7 @@ public final class Theme {
     }
 
     public static int visualizerAlpha() {
+        if (blade()) return 235;
         if (glass()) return 190;
         if (coolLight()) return 150;
         if (warmLight()) return 175;
@@ -330,6 +370,7 @@ public final class Theme {
     }
 
     public static float backdropAlpha() {
+        if (blade()) return 0.10f;
         if (glass()) return 0.16f;
         if (coolLight()) return 0.08f;
         if (warmLight()) return 0.12f;
@@ -338,6 +379,7 @@ public final class Theme {
     }
 
     public static float blurAlpha() {
+        if (blade()) return 0.20f;
         if (glass()) return 0.32f;
         if (coolLight()) return 0.10f;
         if (warmLight()) return 0.14f;
@@ -346,6 +388,7 @@ public final class Theme {
     }
 
     public static float brandSpacing() {
+        if (blade()) return 0.24f;
         if (glass()) return 0.055f;
         if (coolLight()) return 0.01f;
         if (warmLight()) return 0.03f;
@@ -354,6 +397,7 @@ public final class Theme {
     }
 
     public static Typeface display() {
+        if (blade()) return Typeface.create(Typeface.MONOSPACE, Typeface.BOLD);
         if (glass()) return Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
         if (coolLight()) return Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
         if (warmLight()) return Typeface.create(Typeface.SERIF, Typeface.BOLD);

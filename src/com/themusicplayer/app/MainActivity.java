@@ -24,6 +24,7 @@ import android.graphics.Shader;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -275,8 +276,10 @@ public class MainActivity extends Activity {
     }
 
     private TextView section(String text) {
-        TextView tv = label(text, 10, Theme.section());
-        tv.setLetterSpacing(0.2f);
+        boolean blade = Theme.mode() == Theme.BLADE;
+        TextView tv = label(blade ? text + " //" : text, 10, Theme.section());
+        tv.setLetterSpacing(blade ? 0.3f : 0.2f);
+        if (blade) tv.setTypeface(Theme.display());
         return tv;
     }
 
@@ -322,12 +325,22 @@ public class MainActivity extends Activity {
 
     private SeekBar styledSeek() {
         SeekBar bar = new SeekBar(this);
-        bar.setProgressTintList(ColorStateList.valueOf(currentAccent));
-        bar.setThumbTintList(ColorStateList.valueOf(currentAccent));
+        styleSeek(bar);
         return bar;
     }
 
     private void styleSeek(SeekBar bar) {
+        if (Theme.mode() == Theme.BLADE) {
+            // Slim amber fader with a square thumb instead of the stock round knob.
+            bar.setProgressTintList(null);
+            bar.setThumbTintList(null);
+            bar.setBackground(Glass.band(Glass.sliderTrack(currentAccent, dp(2)), dp(7)));
+            bar.setProgressDrawable(
+                    Glass.band(Glass.sliderProgress(currentAccent, dp(2)), dp(7)));
+            bar.setThumb(Glass.sliderThumb(currentAccent, dp(24)));
+            bar.setSplitTrack(false);
+            return;
+        }
         bar.setProgressTintList(ColorStateList.valueOf(currentAccent));
         bar.setThumbTintList(ColorStateList.valueOf(currentAccent));
     }
@@ -413,19 +426,92 @@ public class MainActivity extends Activity {
         toast(visualizerOn ? "Visualizer on" : "Visualizer off");
     }
 
-    private void switchTheme() {
+    private void chooseTheme() {
+        final String[] names = Theme.names();
+        LinearLayout list = row(LinearLayout.VERTICAL);
+        list.setPadding(dp(4), dp(4), dp(4), dp(4));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Theme")
+                .setView(scroll)
+                .setNegativeButton("Cancel", null)
+                .create();
+        for (int i = 0; i < names.length; i++) {
+            final int which = i;
+            list.addView(themeRow(which, names[i], () -> {
+                dialog.dismiss();
+                applyTheme(which);
+            }));
+        }
+        dialog.show();
+    }
+
+    private View themeRow(int index, String name, Runnable pick) {
+        boolean selected = Theme.mode() == index;
+        LinearLayout r = row(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(12), dp(10), dp(12), dp(10));
+        r.setBackground(selected ? Glass.activeCard(currentAccent, 10) : Glass.card(10));
+
+        int[] palette = Theme.preview(index);
+        r.addView(swatch(palette[1]));
+        r.addView(swatch(palette[2]));
+
+        LinearLayout texts = row(LinearLayout.VERTICAL);
+        texts.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        texts.setPadding(dp(8), 0, dp(8), 0);
+        TextView title = label(name, 15, Theme.textPrimary());
+        if (index == Theme.BLADE) title.setTypeface(Theme.display());
+        title.setLetterSpacing(index == Theme.BLADE ? 0.08f : 0f);
+        texts.addView(title);
+        texts.addView(label(themeHint(index), 11, Theme.sub()));
+        r.addView(texts);
+        r.addView(label(selected ? "✓" : "", 15, Theme.section()));
+        r.setOnClickListener(v -> pick.run());
+        return r;
+    }
+
+    private View swatch(int color) {
+        View v = new View(this);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(color);
+        d.setStroke(1, 0x55FFFFFF);
+        v.setBackground(d);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(15), dp(15));
+        p.setMargins(0, 0, dp(6), 0);
+        v.setLayoutParams(p);
+        return v;
+    }
+
+    private String themeHint(int index) {
+        switch (index) {
+            case Theme.IVORY: return "Warm paper and brass";
+            case Theme.AURORA: return "Northern mint over dark teal";
+            case Theme.PORCELAIN: return "Crisp light blue";
+            case Theme.GLASS: return "Frosted iOS-style panels";
+            case Theme.BLADE: return "Neon rain, amber horizon, monospace";
+            default: return "Deep blue-black with a cool accent";
+        }
+    }
+
+    private void applyTheme(int which) {
+        if (which == Theme.mode()) return;
         boolean playerWasOpen = playerOverlay != null
                 && playerOverlay.getVisibility() == View.VISIBLE;
         String query = searchBox == null ? "" : searchBox.getText().toString();
-        int next = Theme.next();
-        settings.edit().putInt("theme", next).apply();
-        Theme.set(next);
+        settings.edit().putInt("theme", which).apply();
+        Theme.set(which);
         applyWindowChrome();
         currentAccent = service == null || service.current() == null
                 ? Theme.baseAccent() : Theme.accent(service.accentColor());
         if (accentAnimator != null) accentAnimator.cancel();
         if (visualizer != null) visualizer.setPlaying(false);
         if (playerOverlay != null) playerOverlay.animate().cancel();
+        // Placeholder covers are theme-specific, so drop the artwork caches.
+        Art.clearAll();
         artPathKey = "";
         buildUi();
         setQuery(query);
@@ -474,10 +560,18 @@ public class MainActivity extends Activity {
         titles.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         titles.addView(section("YOUR LIBRARY"));
-        TextView brand = label("The music player", 22, Theme.textPrimary());
+        boolean blade = Theme.mode() == Theme.BLADE;
+        TextView brand = label(blade ? "THE MUSIC PLAYER" : "The music player", 22,
+                Theme.textPrimary());
         brand.setTypeface(Theme.display());
         brand.setLetterSpacing(Theme.brandSpacing());
         titles.addView(brand);
+        if (blade) {
+            TextView tagline = label("NEXUS AUDIO SYSTEM // 2049", 9, Theme.section());
+            tagline.setLetterSpacing(0.3f);
+            tagline.setTypeface(Theme.display());
+            titles.addView(tagline);
+        }
         header.addView(titles);
         gridToggle = iconButton(gridMode ? "☰" : "▦", 17, false, v -> {
             gridMode = !gridMode;
@@ -488,8 +582,8 @@ public class MainActivity extends Activity {
         header.addView(iconButton("⋯", 19, false, v -> showMainMenu(v)));
         content.addView(header);
 
-        // A fine rule is the signature of the light themes and the Glass material.
-        if (Theme.isLight() || Theme.mode() == Theme.GLASS) {
+        // A fine rule is the signature of the light themes, Glass and Blade.
+        if (Theme.isLight() || Theme.mode() == Theme.GLASS || Theme.mode() == Theme.BLADE) {
             View rule = new View(this);
             rule.setBackgroundColor(Theme.rule());
             LinearLayout.LayoutParams ruleParams = new LinearLayout.LayoutParams(
@@ -506,7 +600,9 @@ public class MainActivity extends Activity {
         searchBar.setGravity(Gravity.CENTER_VERTICAL);
         searchBar.addView(label("⌕", 18, Theme.icon()));
         searchBox = new EditText(this);
-        searchBox.setHint("Search songs, artists, albums, folders");
+        searchBox.setHint(Theme.mode() == Theme.BLADE
+                ? "SEARCH // SONGS, ARTISTS, ALBUMS"
+                : "Search songs, artists, albums, folders");
         searchBox.setTextColor(Theme.textPrimary());
         searchBox.setHintTextColor(Theme.hint());
         searchBox.setBackground(null);
@@ -1867,7 +1963,7 @@ public class MainActivity extends Activity {
             } else if (t.startsWith("Visualizer")) {
                 toggleVisualizer();
             } else if (t.startsWith("Theme")) {
-                switchTheme();
+                chooseTheme();
             } else if (t.startsWith("ReplayGain mode")) {
                 if (service != null) {
                     boolean album = !service.replayGainAlbumMode();
@@ -2523,7 +2619,7 @@ public class MainActivity extends Activity {
     private void about() {
         new AlertDialog.Builder(this).setTitle("The music player")
                 .setMessage("An original, offline music player.\n\n"
-                        + "High-end translucent UI with Obsidian, Ivory, Aurora, Porcelain and Glass themes, "
+                        + "High-end translucent UI with Obsidian, Ivory, Aurora, Porcelain, Glass and Blade Runner themes, "
                         + "optional spectrum visualizer, animated ambient backgrounds, "
                         + "album art, crossfade, ReplayGain, EQ, bass, loudness, playlists with M3U/PLS "
                         + "import and M3U export, favourites, recently added and most played views, "
