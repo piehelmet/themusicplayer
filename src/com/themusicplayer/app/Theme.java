@@ -50,13 +50,6 @@ public final class Theme {
 
     public static String name() { return NAMES[mode]; }
 
-    public static String tagline() {
-        if (blade()) return "NEXUS AUDIO SYSTEM // 2049";
-        if (mode == TRON) return "TRON SYSTEM // 1982";
-        if (mode == TRON_CLU) return "CLU SYSTEM // 2010";
-        return null;
-    }
-
     /** Preview colours for the theme picker: background, accent, secondary. */
     public static int[] preview(int which) {
         switch (which) {
@@ -452,18 +445,9 @@ public final class Theme {
         return 0.26f;
     }
 
-    public static float brandSpacing() {
-        if (tron()) return 0.30f;
-        if (blade()) return 0.24f;
-        if (glass()) return 0.055f;
-        if (coolLight()) return 0.01f;
-        if (warmLight()) return 0.03f;
-        if (mode == AURORA) return 0.12f;
-        return 0f;
-    }
-
     public static Typeface display() {
-        if (techno()) return Typeface.create(Typeface.MONOSPACE, Typeface.BOLD);
+        if (blade()) return Typeface.create(Typeface.MONOSPACE, Typeface.BOLD);
+        if (tron()) return Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
         if (glass()) return Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
         if (coolLight()) return Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
         if (warmLight()) return Typeface.create(Typeface.SERIF, Typeface.BOLD);

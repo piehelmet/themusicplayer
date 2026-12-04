@@ -474,10 +474,8 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         texts.setPadding(dp(8), 0, dp(8), 0);
         TextView title = label(name, 15, Theme.textPrimary());
-        if (index == Theme.BLADE || index == Theme.TRON || index == Theme.TRON_CLU)
-            title.setTypeface(Theme.display());
-        title.setLetterSpacing(index == Theme.BLADE || index == Theme.TRON
-                || index == Theme.TRON_CLU ? 0.08f : 0f);
+        if (index == Theme.BLADE) title.setTypeface(Theme.display());
+        title.setLetterSpacing(index == Theme.BLADE ? 0.08f : 0f);
         texts.addView(title);
         texts.addView(label(themeHint(index), 11, Theme.sub()));
         r.addView(texts);
@@ -497,6 +495,16 @@ public class MainActivity extends Activity {
         p.setMargins(0, 0, dp(6), 0);
         v.setLayoutParams(p);
         return v;
+    }
+
+    /** Rounded black tile that keeps the crest readable on light and dark themes. */
+    private GradientDrawable badgeBackground() {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.RECTANGLE);
+        d.setCornerRadius(dp(18));
+        d.setColor(0xFF05070A);
+        d.setStroke(1, 0x33FFFFFF);
+        return d;
     }
 
     private String themeHint(int index) {
@@ -575,19 +583,20 @@ public class MainActivity extends Activity {
         titles.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         titles.addView(section("YOUR LIBRARY"));
-        boolean techno = Theme.techno();
-        TextView brand = label(techno ? "THE MUSIC PLAYER" : "The music player", 22,
-                Theme.textPrimary());
-        brand.setTypeface(Theme.display());
-        brand.setLetterSpacing(Theme.brandSpacing());
-        titles.addView(brand);
-        String tagline = Theme.tagline();
-        if (tagline != null) {
-            TextView tag = label(tagline, 9, Theme.section());
-            tag.setLetterSpacing(0.3f);
-            tag.setTypeface(Theme.display());
-            titles.addView(tag);
-        }
+        LinearLayout badge = row(LinearLayout.HORIZONTAL);
+        badge.setGravity(Gravity.CENTER);
+        badge.setBackground(badgeBackground());
+        badge.setPadding(dp(6), dp(6), dp(6), dp(6));
+        LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(dp(82), dp(82));
+        badgeParams.topMargin = dp(4);
+        badge.setLayoutParams(badgeParams);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.logo);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logo.setContentDescription("JDK crest");
+        badge.addView(logo, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        titles.addView(badge);
         header.addView(titles);
         gridToggle = iconButton(gridMode ? "☰" : "▦", 17, false, v -> {
             gridMode = !gridMode;
