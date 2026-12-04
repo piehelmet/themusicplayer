@@ -93,7 +93,8 @@ public class MainActivity extends Activity {
     private static final int REQ_IMPORT_M3U = 14;
     private static final String[] SORT_NAMES = {"Title", "Artist", "Album", "Duration", "Folder"};
     private static final String[] TABS = {"Songs", "Albums", "Artists", "Genres", "Folders",
-            "Playlists", "Queue", "Favorites", "Recent", "Top", "Lyrics", "History"};
+            "Playlists", "Queue", "Favorites", "Recent", "Top", "Smart", "Lyrics", "History"};
+    private static final String[] SMART_MODES = {"Never played", "Added this month", "Top 100"};
 
     private MusicService service;
     private final List<Song> allSongs = new ArrayList<>();
@@ -112,7 +113,7 @@ public class MainActivity extends Activity {
     private TextView lyricsPane, miniTitle, miniSub;
     private ScrollView lyricsScroll;
     private EditText searchBox;
-    private TextView playlistPicker, genrePicker, folderPicker, gridToggle, playButton, miniPlay;
+    private TextView playlistPicker, genrePicker, folderPicker, smartPicker, gridToggle, playButton, miniPlay;
     private TextView sortButton, shuffleButton, repeatButton, crossfadeButton, visualizerButton;
     private TextView fullTitle, fullArtist, fullElapsed, fullTotal, fullLyrics;
     private SeekBar fullSeek;
@@ -130,12 +131,14 @@ public class MainActivity extends Activity {
     private Favorites favorites;
     private SharedPreferences settings;
     private String tab = "Songs";
+    private String smartMode = "Never played";
     private boolean gridMode = false;
     private boolean userSeeking = false;
     private long lastLrcIndex = -2;
     private long highlightedId = -2;
     private int highlightedAccent = 0;
     private boolean animateItems = true;
+    private boolean rebuilding = false;
     private int dragFrom = -1;
     private int dragStartY = 0;
 
@@ -353,6 +356,8 @@ public class MainActivity extends Activity {
             return new String[]{"Recently added", "Title", "Artist", "Album"};
         if ("Top".equals(tab))
             return new String[]{"Most played", "Title", "Artist", "Album"};
+        if ("Smart".equals(tab))
+            return new String[]{"Smart order", "Title", "Artist", "Album"};
         return SORT_NAMES;
     }
 
@@ -370,6 +375,9 @@ public class MainActivity extends Activity {
             return new Library.Sort[]{Library.Sort.ADDED, Library.Sort.TITLE,
                     Library.Sort.ARTIST, Library.Sort.ALBUM};
         if ("Top".equals(tab))
+            return new Library.Sort[]{null, Library.Sort.TITLE,
+                    Library.Sort.ARTIST, Library.Sort.ALBUM};
+        if ("Smart".equals(tab))
             return new Library.Sort[]{null, Library.Sort.TITLE,
                     Library.Sort.ARTIST, Library.Sort.ALBUM};
         return new Library.Sort[]{Library.Sort.TITLE, Library.Sort.ARTIST,
@@ -539,6 +547,19 @@ public class MainActivity extends Activity {
         folderPicker.setLayoutParams(folderParams);
         folderPicker.setVisibility(View.GONE);
         filterRow.addView(folderPicker);
+        smartPicker = chip("Smart: " + smartMode, false, v -> {
+            int i = Arrays.asList(SMART_MODES).indexOf(smartMode);
+            smartMode = SMART_MODES[(i + 1) % SMART_MODES.length];
+            smartPicker.setText("Smart: " + smartMode);
+            rebuild();
+        });
+        LinearLayout.LayoutParams smartParams =
+                (LinearLayout.LayoutParams) smartPicker.getLayoutParams();
+        smartParams.width = 0;
+        smartParams.weight = 1f;
+        smartPicker.setLayoutParams(smartParams);
+        smartPicker.setVisibility(View.GONE);
+        filterRow.addView(smartPicker);
         content.addView(filterRow);
 
         // Navigation chips
@@ -559,6 +580,10 @@ public class MainActivity extends Activity {
         }
         HorizontalScrollView tabScroller = new HorizontalScrollView(this);
         tabScroller.setHorizontalScrollBarEnabled(false);
+        // A MATCH_PARENT child would be measured to the viewport width and clipped,
+        // leaving no horizontal scroll range for the off-screen tabs.
+        tabRow.setLayoutParams(new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         tabScroller.addView(tabRow);
         this.tabScroller = tabScroller;
         content.addView(tabScroller);
@@ -573,6 +598,8 @@ public class MainActivity extends Activity {
         list.setBackgroundColor(Color.TRANSPARENT);
         list.setClipToPadding(false);
         list.setPadding(0, dp(6), 0, dp(6));
+        list.setFastScrollEnabled(true);
+        list.setFastScrollAlwaysVisible(false);
         listAdapter = new SongListAdapter();
         list.setAdapter(listAdapter);
         list.setOnItemClickListener((p, v, pos, id) -> onItemClick(pos));
@@ -701,6 +728,9 @@ public class MainActivity extends Activity {
         restorePicker(playlistPicker, "ui_playlist", "Playlist: —");
         restorePicker(genrePicker, "ui_genre", "Genre: —");
         restorePicker(folderPicker, "ui_folder", "Folder: —");
+        smartMode = settings.getString("ui_smart", "Never played");
+        if (!Arrays.asList(SMART_MODES).contains(smartMode)) smartMode = "Never played";
+        if (smartPicker != null) smartPicker.setText("Smart: " + smartMode);
         String query = settings.getString("ui_query", "");
         if (query != null && !query.isEmpty()) setQuery(query);
         updateTabs();
@@ -722,6 +752,7 @@ public class MainActivity extends Activity {
                 .putString("ui_playlist", playlistPicker == null ? "" : playlistPicker.getText().toString())
                 .putString("ui_genre", genrePicker == null ? "" : genrePicker.getText().toString())
                 .putString("ui_folder", folderPicker == null ? "" : folderPicker.getText().toString())
+                .putString("ui_smart", smartMode)
                 .apply();
     }
 
@@ -828,9 +859,14 @@ public class MainActivity extends Activity {
         LinearLayout transport = row(LinearLayout.HORIZONTAL);
         transport.setGravity(Gravity.CENTER);
         transport.setPadding(0, dp(10), 0, dp(2));
-        shuffleButton = iconButton("⤨", 15, false, v -> {
-            if (service != null) { service.setShuffle(!service.shuffle()); refresh(); }
+        shuffleButton = iconButton("⇄", 16, false, v -> {
+            if (service != null) {
+                service.setShuffle(!service.shuffle());
+                toast(service.shuffle() ? "Shuffle on" : "Shuffle off");
+                refresh();
+            }
         });
+        shuffleButton.setContentDescription("Shuffle");
         transport.addView(shuffleButton);
         transport.addView(iconButton("❮❮", 19, false, v -> {
             if (service != null) service.prev();
@@ -862,6 +898,8 @@ public class MainActivity extends Activity {
         switches.addView(favoriteButton);
         HorizontalScrollView switchScroll = new HorizontalScrollView(this);
         switchScroll.setHorizontalScrollBarEnabled(false);
+        switches.setLayoutParams(new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         switchScroll.addView(switches);
         sheet.addView(switchScroll);
 
@@ -871,7 +909,14 @@ public class MainActivity extends Activity {
         tools.addView(chip("Sound", false, v -> showSound()));
         tools.addView(chip("Speed", false, v -> askSpeed()));
         tools.addView(chip("Sleep", false, v -> askSleepTimer()));
-        sheet.addView(tools);
+        tools.addView(chip("Album", false, v -> goToAlbum(service == null ? null : service.current())));
+        tools.addView(chip("Artist", false, v -> goToArtist(service == null ? null : service.current())));
+        HorizontalScrollView toolsScroll = new HorizontalScrollView(this);
+        toolsScroll.setHorizontalScrollBarEnabled(false);
+        tools.setLayoutParams(new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        toolsScroll.addView(tools);
+        sheet.addView(toolsScroll);
 
         fullLyrics = label("Lyrics appear here when a matching .lrc file is found.", 12, Theme.lyrics());
         fullLyrics.setMaxLines(3);
@@ -1062,6 +1107,18 @@ public class MainActivity extends Activity {
     }
 
     private void rebuild() {
+        // refresh() asks for a rebuild when the queue length changes; guard against
+        // rebuild -> refresh -> rebuild recursion (e.g. while a queue filter is active).
+        if (rebuilding) return;
+        rebuilding = true;
+        try {
+            doRebuild();
+        } finally {
+            rebuilding = false;
+        }
+    }
+
+    private void doRebuild() {
         viewSongs.clear();
         animatedRows.clear();
         history.refresh();
@@ -1075,6 +1132,8 @@ public class MainActivity extends Activity {
             genrePicker.setVisibility("Genres".equals(tab) ? View.VISIBLE : View.GONE);
         if (folderPicker != null)
             folderPicker.setVisibility("Folders".equals(tab) ? View.VISIBLE : View.GONE);
+        if (smartPicker != null)
+            smartPicker.setVisibility("Smart".equals(tab) ? View.VISIBLE : View.GONE);
         if ("Playlists".equals(tab)) {
             String name = currentPlaylist();
             if (name != null) playlistPicker.setText("Playlist: " + name);
@@ -1089,7 +1148,11 @@ public class MainActivity extends Activity {
         }
 
         if ("Queue".equals(tab)) {
-            if (service != null) viewSongs.addAll(service.queue());
+            if (service != null) {
+                String qq = q.trim().toLowerCase(Locale.ROOT);
+                for (Song s : service.queue())
+                    if (qq.isEmpty() || s.searchKey.contains(qq)) viewSongs.add(s);
+            }
         } else if ("Playlists".equals(tab)) {
             String name = currentPlaylist();
             if (name != null) {
@@ -1105,6 +1168,29 @@ public class MainActivity extends Activity {
             buildPlayStats();
             for (Song s : Library.filter(allSongs, q))
                 if (playCount(s) > 0) viewSongs.add(s);
+        } else if ("Smart".equals(tab)) {
+            buildPlayStats();
+            List<Song> base = Library.filter(allSongs, q);
+            if ("Never played".equals(smartMode)) {
+                for (Song s : base) if (playCount(s) == 0) viewSongs.add(s);
+                Collections.sort(viewSongs, (a, b) ->
+                        String.valueOf(a.title).compareToIgnoreCase(String.valueOf(b.title)));
+            } else if ("Added this month".equals(smartMode)) {
+                long cutoff = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000;
+                for (Song s : base) if (s.dateAddedMs >= cutoff) viewSongs.add(s);
+                Collections.sort(viewSongs, (a, b) -> Long.compare(b.dateAddedMs, a.dateAddedMs));
+            } else {
+                for (Song s : base) if (playCount(s) > 0) viewSongs.add(s);
+                Collections.sort(viewSongs, (a, b) -> {
+                    int ca = playCount(a), cb = playCount(b);
+                    if (ca != cb) return Integer.compare(cb, ca);
+                    long la = lastPlayed(a), lb = lastPlayed(b);
+                    if (la != lb) return Long.compare(lb, la);
+                    return String.valueOf(a.title).compareToIgnoreCase(String.valueOf(b.title));
+                });
+                if (viewSongs.size() > 100)
+                    viewSongs.subList(100, viewSongs.size()).clear();
+            }
         } else if ("Genres".equals(tab)) {
             String genre = currentGenre();
             List<Song> inGenre = genre == null ? new ArrayList<>()
@@ -1130,7 +1216,8 @@ public class MainActivity extends Activity {
             viewSongs.addAll(base);
         }
 
-        if (!"Queue".equals(tab) && !"Lyrics".equals(tab) && !"History".equals(tab)) {
+        if (!"Queue".equals(tab) && !"Lyrics".equals(tab) && !"History".equals(tab)
+                && !("Smart".equals(tab) && sortIndex == 0)) {
             Library.Sort sort = sortModes()[sortPosition()];
             if ("Recent".equals(tab) && sortIndex == 0) {
                 Collections.sort(viewSongs, (a, b) -> Long.compare(b.dateAddedMs, a.dateAddedMs));
@@ -1174,6 +1261,13 @@ public class MainActivity extends Activity {
             return "Nothing played yet\nTracks you play will appear here.";
         if ("Recent".equals(tab))
             return "No recent tracks\nNewly added music appears here.";
+        if ("Smart".equals(tab)) {
+            if ("Never played".equals(smartMode))
+                return "Everything has been played\nAdd some new music to see it here.";
+            if ("Added this month".equals(smartMode))
+                return "Nothing added this month\nNew imports will appear here.";
+            return "Nothing played yet\nPlay a few tracks to build your Top 100.";
+        }
         if ("Playlists".equals(tab)) {
             if (playlists.names().isEmpty())
                 return "No playlists yet\nCreate one from the ⋯ menu.";
@@ -1217,7 +1311,11 @@ public class MainActivity extends Activity {
         if (selecting) { toggleSelection(picked); return; }
         if (service == null) { toast("Player starting…"); return; }
 
-        if ("Queue".equals(tab)) { service.playSongAt(pos); return; }
+        if ("Queue".equals(tab)) {
+            int at = queueIndexOf(picked);
+            if (at >= 0) service.playSongAt(at);
+            return;
+        }
         if ("History".equals(tab)) {
             List<Song> songs = new ArrayList<>();
             for (History.Entry entry : historyEntries) songs.add(entry.song);
@@ -1383,6 +1481,8 @@ public class MainActivity extends Activity {
 
     private boolean handleQueueDrag(android.view.MotionEvent event) {
         if (!"Queue".equals(tab) || service == null) return false;
+        // While the queue is filtered, row positions no longer match queue indices.
+        if (searchBox != null && !searchBox.getText().toString().trim().isEmpty()) return false;
         int x = (int) event.getX(), y = (int) event.getY();
         int pos = list.pointToPosition(x, y);
         switch (event.getAction()) {
@@ -1683,11 +1783,14 @@ public class MainActivity extends Activity {
         }
         pl.add("New playlist…").setOnMenuItemClickListener(item -> { askNewPlaylist(song); return true; });
         if ("Queue".equals(tab)) {
-            m.add("Move up").setOnMenuItemClickListener(item -> { moveQueue(pos, -1); return true; });
-            m.add("Move down").setOnMenuItemClickListener(item -> { moveQueue(pos, 1); return true; });
-            m.add("Remove from queue").setOnMenuItemClickListener(item -> {
-                service.removeAt(pos); rebuild(); return true;
-            });
+            final int qpos = queueIndexOf(song);
+            if (qpos >= 0) {
+                m.add("Move up").setOnMenuItemClickListener(item -> { moveQueue(qpos, -1); return true; });
+                m.add("Move down").setOnMenuItemClickListener(item -> { moveQueue(qpos, 1); return true; });
+                m.add("Remove from queue").setOnMenuItemClickListener(item -> {
+                    service.removeAt(qpos); rebuild(); return true;
+                });
+            }
         }
         if ("Playlists".equals(tab))
             m.add("Remove from playlist").setOnMenuItemClickListener(item -> {
@@ -1740,6 +1843,7 @@ public class MainActivity extends Activity {
         m.add("Playback speed");
         m.add("Sound");
         m.add("Volume");
+        m.add("Balance");
         m.add("Crossfade: " + (service != null && service.crossfade() ? "on" : "off"));
         m.add("Visualizer: " + (visualizerOn ? "on" : "off"));
         m.add("Theme: " + Theme.name());
@@ -1753,6 +1857,7 @@ public class MainActivity extends Activity {
         m.add("Backup to file");
         m.add("Restore from file");
         m.add("Rescan library");
+        m.add("Find duplicates");
         m.add("Clear history");
         m.add("About");
         menu.setOnMenuItemClickListener(item -> {
@@ -1780,6 +1885,7 @@ public class MainActivity extends Activity {
                 case "Playback speed": askSpeed(); break;
                 case "Sound": showSound(); break;
                 case "Volume": askVolume(); break;
+                case "Balance": askBalance(); break;
                 case "Fade length": askFade(); break;
                 case "Excluded folders": chooseExcluded(); break;
                 case "Export playlist (M3U)": showExportM3u(); break;
@@ -1787,6 +1893,7 @@ public class MainActivity extends Activity {
                 case "Backup to file": backupToFile(); break;
                 case "Restore from file": restoreFromFile(); break;
                 case "Rescan library": loadLibrary(); break;
+                case "Find duplicates": findDuplicates(); break;
                 case "Clear history":
                     history.clear();
                     historyVersion = history.version();
@@ -1921,6 +2028,124 @@ public class MainActivity extends Activity {
         });
         new AlertDialog.Builder(this).setTitle("Playback volume").setView(sb)
                 .setPositiveButton("Done", null).show();
+    }
+
+    private void askBalance() {
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(100);
+        sb.setProgress(service == null ? 50 : Math.round(service.balance() * 100));
+        final TextView value = label(balanceLabel(sb.getProgress()), 13, Theme.sub());
+        value.setGravity(Gravity.CENTER);
+        LinearLayout box = row(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(8), dp(18), dp(4));
+        box.addView(value);
+        box.addView(sb);
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                value.setText(balanceLabel(p));
+                if (fromUser && service != null) service.setBalance(p / 100f);
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        new AlertDialog.Builder(this).setTitle("Stereo balance").setView(box)
+                .setPositiveButton("Done", null).show();
+    }
+
+    private String balanceLabel(int p) {
+        if (p == 50) return "Centre";
+        return p < 50 ? "Left " + (50 - p) * 2 + "%" : "Right " + (p - 50) * 2 + "%";
+    }
+
+    private void goToAlbum(Song song) {
+        if (song == null || song.album == null || song.album.trim().isEmpty()) {
+            toast("No album tag");
+            return;
+        }
+        closePlayer();
+        tab = "Songs";
+        gridMode = false;
+        if (gridToggle != null) gridToggle.setText("▦");
+        setQuery(song.album);
+        updateTabs();
+        rebuild();
+    }
+
+    private void goToArtist(Song song) {
+        if (song == null || song.artist == null || song.artist.trim().isEmpty()) {
+            toast("No artist tag");
+            return;
+        }
+        closePlayer();
+        tab = "Songs";
+        gridMode = false;
+        if (gridToggle != null) gridToggle.setText("▦");
+        setQuery(song.artist);
+        updateTabs();
+        rebuild();
+    }
+
+    private void findDuplicates() {
+        Map<String, List<Song>> groups = new HashMap<>();
+        for (Song s : allSongs) {
+            String title = s.title == null ? "" : s.title.trim().toLowerCase(Locale.ROOT);
+            if (title.isEmpty()) continue;
+            String artist = s.artist == null ? "" : s.artist.trim().toLowerCase(Locale.ROOT);
+            String key = title + "|" + artist;
+            List<Song> list = groups.get(key);
+            if (list == null) {
+                list = new ArrayList<>();
+                groups.put(key, list);
+            }
+            list.add(s);
+        }
+        final List<List<Song>> dupes = new ArrayList<>();
+        for (List<Song> group : groups.values()) if (group.size() > 1) dupes.add(group);
+        if (dupes.isEmpty()) {
+            toast("No duplicates found");
+            return;
+        }
+        Collections.sort(dupes, (a, b) ->
+                String.valueOf(a.get(0).title).compareToIgnoreCase(String.valueOf(b.get(0).title)));
+        String[] items = new String[dupes.size()];
+        for (int i = 0; i < dupes.size(); i++) {
+            Song s = dupes.get(i).get(0);
+            items[i] = s.label() + "  (" + dupes.get(i).size() + " copies)";
+        }
+        new AlertDialog.Builder(this).setTitle("Duplicate tracks")
+                .setItems(items, (d, w) -> showDuplicateGroup(dupes.get(w)))
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showDuplicateGroup(List<Song> group) {
+        String[] rows = new String[group.size()];
+        for (int i = 0; i < group.size(); i++) {
+            Song s = group.get(i);
+            rows[i] = Library.duration(s.durationMs) + "  ·  " + s.path;
+        }
+        new AlertDialog.Builder(this).setTitle(group.get(0).label())
+                .setItems(rows, (d, w) -> {
+                    if (service == null) return;
+                    List<Song> one = new ArrayList<>();
+                    one.add(group.get(w));
+                    service.playQueue(one, 0);
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    /** Maps a row in the possibly-filtered Queue view back to its real queue position. */
+    private int queueIndexOf(Song song) {
+        if (service == null || song == null) return -1;
+        List<Song> q = service.queue();
+        for (int i = 0; i < q.size(); i++) {
+            Song s = q.get(i);
+            if (s == song) return i;
+            if (s.id > 0 && s.id == song.id) return i;
+            if (s.path != null && s.path.equals(song.path)) return i;
+        }
+        return -1;
     }
 
     private void askFade() {
@@ -2460,6 +2685,11 @@ public class MainActivity extends Activity {
             if (listAdapter != null) listAdapter.notifyDataSetChanged();
         }
         if (desiredAccent != currentAccent) animateAccent(desiredAccent);
-        if ("Queue".equals(tab) && service.queue().size() != viewSongs.size()) rebuild();
+        if ("Queue".equals(tab) && !rebuilding) {
+            // Only auto-rebuild when the queue view is unfiltered; a filtered view
+            // is meant to have fewer rows than the queue.
+            String q = searchBox == null ? "" : searchBox.getText().toString().trim();
+            if (q.isEmpty() && service.queue().size() != viewSongs.size()) rebuild();
+        }
     }
 }

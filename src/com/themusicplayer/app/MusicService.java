@@ -31,6 +31,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
@@ -64,8 +65,12 @@ public class MusicService extends Service {
     private int incomingIndex = -1;
     private boolean shuffle = false;
     private int repeat = 0;              // 0 off, 1 all, 2 one
+    private final Set<Integer> shufflePlayed = new HashSet<>();
+    private final List<Integer> shuffleHistory = new ArrayList<>();
+    private int shuffleCursor = -1;
     private float speed = 1f;
     private float volume = 1f;
+    private float balance = 0.5f;       // 0 = left, 0.5 = centre, 1 = right
     private boolean crossfadeOn = true;
     private boolean replayGainOn = true;
     private int fadeMs = 5000;
@@ -232,7 +237,9 @@ public class MusicService extends Service {
         history = new History(this);
         crossfadeOn = prefs.getBoolean("crossfade", true);
         replayGainOn = prefs.getBoolean("replaygain", true);
+        shuffle = prefs.getBoolean("shuffle", false);
         volume = prefs.getFloat("volume", 1f);
+        balance = prefs.getFloat("balance", 0.5f);
         fadeMs = prefs.getInt("fade_ms", 5000);
         bassStrength = prefs.getInt("bass_strength", 0);
         loudnessMb = prefs.getInt("loudness_mb", 0);
@@ -331,30 +338,52 @@ public class MusicService extends Service {
     private MediaPlayer newPlayer() {
         MediaPlayer mp = new MediaPlayer();
         mp.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK);
+        armPlayer(mp);
+        return mp;
+    }
+
+    /**
+     * Attaches the real completion/error behaviour. The {@code p == player} guard
+     * lets the same listeners sit on a crossfade-incoming player: they stay dormant
+     * until that player is promoted, so the track after a crossfade still advances.
+     */
+    private void armPlayer(MediaPlayer mp) {
         mp.setOnCompletionListener(p -> {
-            if (p == player) {
-                if (crossfading) {
-                    // The incoming track is already running; finish the handover even
-                    // if the fade tick ran late (slow device or a heavy decoder).
-                    if (incomingPrepared) finishCrossfade();
-                    else { cancelCrossfade(); next(true); }
-                } else if (sleepFading) {
-                    fadeScale = 0f;
-                    pause();
-                } else if (sleepAtTrackEnd) {
-                    sleepAtTrackEnd = false;
-                    try { p.seekTo(0); } catch (Exception ignored) {}
-                    pause();
-                } else {
-                    next(true);
-                }
+            if (p != player) return;
+            if (crossfading) {
+                // The incoming track is already running; finish the handover even
+                // if the fade tick ran late (slow device or a heavy decoder).
+                if (incomingPrepared) finishCrossfade();
+                else { cancelCrossfade(); advanceAfterCompletion(); }
+            } else if (sleepFading) {
+                fadeScale = 0f;
+                pause();
+            } else if (sleepAtTrackEnd) {
+                sleepAtTrackEnd = false;
+                try { p.seekTo(0); } catch (Exception ignored) {}
+                pause();
+            } else {
+                advanceAfterCompletion();
             }
         });
         mp.setOnErrorListener((p, what, extra) -> {
-            if (p == player) next(true);
+            if (p == player) advanceAfterCompletion();
             return true;
         });
-        return mp;
+    }
+
+    /** Auto-advance at the end of a track, honouring repeat and end-of-queue. */
+    private void advanceAfterCompletion() {
+        if (queue.isEmpty()) return;
+        if (repeat == 2) { seek(0); play(); return; }
+        int n = computeNextIndex(false, false);
+        if (n < 0 || (n == index && queue.size() > 1)) {
+            // End of the queue (or the last unplayed shuffle track): stop cleanly.
+            pause();
+            return;
+        }
+        index = n;
+        playCurrent();
     }
 
     private void createChannel() {
@@ -388,6 +417,7 @@ public class MusicService extends Service {
         queue.clear();
         queue.addAll(songs);
         index = queue.isEmpty() ? -1 : Math.max(0, Math.min(startIndex, queue.size() - 1));
+        resetShuffleState();
         playCurrent();
     }
 
@@ -399,7 +429,9 @@ public class MusicService extends Service {
 
     public void insertNext(Song song) {
         int at = (index < 0 ? 0 : index + 1);
-        queue.add(Math.min(at, queue.size()), song);
+        at = Math.min(at, queue.size());
+        queue.add(at, song);
+        shiftShuffleForInsert(at);
         broadcast();
     }
 
@@ -407,6 +439,7 @@ public class MusicService extends Service {
         if (pos < 0 || pos >= queue.size()) return;
         boolean wasCurrent = pos == index;
         queue.remove(pos);
+        removeShuffleIndex(pos);
         if (queue.isEmpty()) { index = -1; pause(); return; }
         if (pos < index) index--;
         else if (pos == index) index = Math.min(index, queue.size() - 1);
@@ -421,6 +454,7 @@ public class MusicService extends Service {
             if (!ids.contains(queue.get(i).id)) continue;
             if (i == index) removedCurrent = true;
             queue.remove(i);
+            removeShuffleIndex(i);
             if (i < index) index--;
         }
         if (queue.isEmpty()) { index = -1; pause(); return; }
@@ -436,6 +470,7 @@ public class MusicService extends Service {
         if (index == from) index = to;
         else if (from < index && to >= index) index--;
         else if (from > index && to <= index) index++;
+        resetShuffleState();
         broadcast();
     }
 
@@ -494,6 +529,7 @@ public class MusicService extends Service {
                     session.setActive(true);
                     if (!wakeLock.isHeld()) wakeLock.acquire(10 * 60 * 1000L);
                     history.record(song);
+                    markShuffleStarted();
                     updateState(PlaybackState.STATE_PLAYING);
                     startForeground(NOTIFICATION_ID, notification());
                 } else {
@@ -525,8 +561,6 @@ public class MusicService extends Service {
         try {
             if (incoming != null) { incoming.release(); incoming = null; }
             MediaPlayer mp = newPlayer();
-            mp.setOnCompletionListener(p -> {});
-            mp.setOnErrorListener((p, w, e) -> true);
             incomingPrepared = false;
             incomingIndex = nextIndex;
             incoming = mp;
@@ -582,6 +616,7 @@ public class MusicService extends Service {
         index = incomingIndex;
         Song now = current();
         if (now != null) history.record(now);
+        markShuffleStarted();
         prepared = true;
         incomingPrepared = false;
         crossfading = false;
@@ -617,13 +652,35 @@ public class MusicService extends Service {
     private int computeNextIndex(boolean byUser, boolean forCrossfade) {
         if (queue.isEmpty()) return -1;
         if (shuffle && queue.size() > 1) {
-            int n;
-            do { n = random.nextInt(queue.size()); } while (n == index);
-            return n;
+            // After going back, retrace the same shuffled path before branching.
+            if (shuffleCursor >= 0 && shuffleCursor + 1 < shuffleHistory.size())
+                return shuffleHistory.get(shuffleCursor + 1);
+            List<Integer> candidates = new ArrayList<>();
+            for (int i = 0; i < queue.size(); i++)
+                if (i != index && !shufflePlayed.contains(i)) candidates.add(i);
+            if (candidates.isEmpty()) {
+                if (repeat == 0) return -1;
+                // A full round is done: start a fresh shuffle anchored on the
+                // current track so it is not replayed immediately.
+                shufflePlayed.clear();
+                shufflePlayed.add(index);
+                shuffleHistory.clear();
+                shuffleHistory.add(index);
+                shuffleCursor = 0;
+                for (int i = 0; i < queue.size(); i++)
+                    if (i != index) candidates.add(i);
+            }
+            if (candidates.isEmpty()) return -1;
+            return candidates.get(random.nextInt(candidates.size()));
         }
         int n = index + 1;
         if (n >= queue.size()) {
-            if (repeat == 0 && byUser && !forCrossfade) return index;
+            if (repeat == 0) {
+                // No wrap when repeat is off. Manual next rewinds; crossfade and
+                // auto-advance stop instead of looping the queue.
+                if (forCrossfade) return -1;
+                return byUser ? index : -1;
+            }
             return 0;
         }
         return n;
@@ -634,6 +691,11 @@ public class MusicService extends Service {
         cancelCrossfade();
         if (repeat == 2 && !byUser) { seek(0); if (!isPlaying()) play(); return; }
         int n = computeNextIndex(byUser, false);
+        if (n < 0) {
+            // End of the queue: actually stop the audio, not just the session state.
+            pause();
+            return;
+        }
         if (n == index && repeat == 0 && byUser) { seek(0); return; }
         index = n;
         playCurrent();
@@ -643,8 +705,82 @@ public class MusicService extends Service {
         if (queue.isEmpty()) return;
         if (position() > 3000) { seek(0); return; }
         cancelCrossfade();
+        if (shuffle) {
+            if (shuffleCursor > 0) {
+                shuffleCursor--;
+                index = shuffleHistory.get(shuffleCursor);
+                playCurrent();
+            } else {
+                seek(0);
+            }
+            return;
+        }
         index = (index - 1 + queue.size()) % queue.size();
         playCurrent();
+    }
+
+    /** Clears shuffle memory and anchors it on the current track. */
+    private void resetShuffleState() {
+        shufflePlayed.clear();
+        shuffleHistory.clear();
+        shuffleCursor = -1;
+        if (index >= 0 && index < queue.size()) {
+            shufflePlayed.add(index);
+            shuffleHistory.add(index);
+            shuffleCursor = 0;
+        }
+    }
+
+    /** Records the track that actually started, keeping shuffle back/forward intact. */
+    private void markShuffleStarted() {
+        if (!shuffle || index < 0) return;
+        if (shuffleCursor >= 0 && shuffleCursor < shuffleHistory.size()
+                && shuffleHistory.get(shuffleCursor) == index) {
+            shufflePlayed.add(index);
+            return;
+        }
+        if (shuffleCursor + 1 < shuffleHistory.size()
+                && shuffleHistory.get(shuffleCursor + 1) == index) {
+            shuffleCursor++;
+            shufflePlayed.add(index);
+            return;
+        }
+        while (shuffleHistory.size() > shuffleCursor + 1)
+            shuffleHistory.remove(shuffleHistory.size() - 1);
+        shuffleHistory.add(index);
+        shuffleCursor = shuffleHistory.size() - 1;
+        shufflePlayed.add(index);
+    }
+
+    private void shiftShuffleForInsert(int at) {
+        if (!shuffle) return;
+        Set<Integer> played = new HashSet<>();
+        for (int i : shufflePlayed) played.add(i >= at ? i + 1 : i);
+        shufflePlayed.clear();
+        shufflePlayed.addAll(played);
+        for (int i = 0; i < shuffleHistory.size(); i++)
+            if (shuffleHistory.get(i) >= at)
+                shuffleHistory.set(i, shuffleHistory.get(i) + 1);
+    }
+
+    private void removeShuffleIndex(int at) {
+        if (!shuffle) return;
+        shufflePlayed.remove(at);
+        Set<Integer> played = new HashSet<>();
+        for (int i : shufflePlayed) played.add(i > at ? i - 1 : i);
+        shufflePlayed.clear();
+        shufflePlayed.addAll(played);
+        for (int i = shuffleHistory.size() - 1; i >= 0; i--) {
+            int v = shuffleHistory.get(i);
+            if (v == at) {
+                shuffleHistory.remove(i);
+                if (shuffleCursor >= i) shuffleCursor--;
+            } else if (v > at) {
+                shuffleHistory.set(i, v - 1);
+            }
+        }
+        if (shuffleCursor < 0 && !shuffleHistory.isEmpty()) shuffleCursor = 0;
+        if (shuffleCursor >= shuffleHistory.size()) shuffleCursor = shuffleHistory.size() - 1;
     }
 
     public void toggle() { if (isPlaying()) pause(); else play(); }
@@ -698,7 +834,12 @@ public class MusicService extends Service {
 
     // --------------------------------------------------------- Extras
 
-    public void setShuffle(boolean value) { shuffle = value; broadcast(); }
+    public void setShuffle(boolean value) {
+        shuffle = value;
+        prefs.edit().putBoolean("shuffle", value).apply();
+        resetShuffleState();
+        broadcast();
+    }
     public void cycleRepeat() { repeat = (repeat + 1) % 3; broadcast(); }
     public void setSpeed(float value) {
         speed = value;
@@ -751,6 +892,13 @@ public class MusicService extends Service {
         broadcast();
     }
 
+    public void setBalance(float value) {
+        balance = Math.max(0f, Math.min(1f, value));
+        prefs.edit().putFloat("balance", balance).apply();
+        applyVolume();
+        broadcast();
+    }
+
     public void setCrossfade(boolean on) {
         crossfadeOn = on;
         prefs.edit().putBoolean("crossfade", on).apply();
@@ -788,7 +936,10 @@ public class MusicService extends Service {
     private void applyVolume() {
         if (player == null) return;
         float v = clamp(volume * fadeScale * gain(current()));
-        try { player.setVolume(v, v); } catch (Exception ignored) {}
+        // Balance attenuates one channel; at centre both stay at full volume.
+        float left = v * Math.min(1f, 2f * (1f - balance));
+        float right = v * Math.min(1f, 2f * balance);
+        try { player.setVolume(left, right); } catch (Exception ignored) {}
         applyFx(fx, current());
         applyFx(incomingFx, incomingSong());
     }
@@ -895,6 +1046,7 @@ public class MusicService extends Service {
     public int repeat() { return repeat; }
     public float speed() { return speed; }
     public float volume() { return volume; }
+    public float balance() { return balance; }
     public boolean crossfade() { return crossfadeOn; }
     public boolean replayGain() { return replayGainOn; }
     public boolean replayGainAlbumMode() { return replayGainAlbum; }
@@ -977,6 +1129,7 @@ public class MusicService extends Service {
             if (restored.isEmpty()) return;
             queue.addAll(restored);
             index = Math.max(0, Math.min(prefs.getInt("session_index", 0), queue.size() - 1));
+            resetShuffleState();
             pendingSeekMs = Math.max(0, prefs.getInt("session_position", 0));
             // Prepare without starting: playback resumes only when the user presses play.
             playCurrent(false);
