@@ -106,6 +106,8 @@ public class MusicService extends MediaBrowserServiceCompat {
     private final List<Song> queue = new ArrayList<>();
     private int index = -1;
     private int incomingIndex = -1;
+    /** Queue index of the preloaded second item in gapless (crossfade-off) mode, or -1. */
+    private int pendingNextIndex = -1;
     private boolean shuffle = false;
     private int repeat = 0;              // 0 off, 1 all, 2 one
     private final Set<Integer> shufflePlayed = new HashSet<>();
@@ -494,9 +496,24 @@ public class MusicService extends MediaBrowserServiceCompat {
                 }
             }
 
+            @Override public void onMediaItemTransition(MediaItem mediaItem, int reason) {
+                if (p == player) onWindowTransition(reason);
+            }
+
             @Override public void onPlayerError(PlaybackException error) {
-                if (p == incoming) cancelCrossfade();
-                else if (p == player) advanceAfterCompletion();
+                if (p == incoming) {
+                    cancelCrossfade();
+                } else if (p == player) {
+                    if (windowMode()) {
+                        if (pendingNextIndex >= 0) {
+                            try { player.seekToNextMediaItem(); } catch (Exception ignored) { pause(); }
+                        } else {
+                            pause();
+                        }
+                    } else {
+                        advanceAfterCompletion();
+                    }
+                }
             }
 
             @Override public void onAudioSessionIdChanged(int audioSessionId) {
@@ -509,7 +526,21 @@ public class MusicService extends MediaBrowserServiceCompat {
 
     /** The active track finished (or errored). Mirrors the old MediaPlayer behaviour. */
     private void onPrimaryEnded() {
-        if (crossfading) {
+        if (!crossfadeOn) {
+            // Gapless playlist reached its end: only stop when no next item exists.
+            if (sleepFading) {
+                fadeScale = 0f;
+                pause();
+            } else if (sleepAtTrackEnd) {
+                sleepAtTrackEnd = false;
+                try { player.seekTo(0); } catch (Exception ignored) {}
+                pause();
+            } else if (pendingNextIndex >= 0) {
+                try { player.seekToNextMediaItem(); } catch (Exception ignored) { pause(); }
+            } else {
+                pause();
+            }
+        } else if (crossfading) {
             if (incomingPrepared) finishCrossfade();
             else { cancelCrossfade(); advanceAfterCompletion(); }
         } else if (sleepFading) {
@@ -528,6 +559,7 @@ public class MusicService extends MediaBrowserServiceCompat {
     private void onPrimaryReady() {
         if (prepared) return;
         prepared = true;
+        if (windowMode()) addWindowNext();
         Song song = current();
         fx = createFx(player);
         applyFx(fx, song);
@@ -625,7 +657,7 @@ public class MusicService extends MediaBrowserServiceCompat {
                                    Result<List<MediaBrowserCompat.MediaItem>> result) {
         List<MediaBrowserCompat.MediaItem> out;
         try {
-            out = songItems(searchSongs(query));
+            out = searchItems(query);
         } catch (Exception e) {
             out = Collections.emptyList();
         }
@@ -811,6 +843,126 @@ public class MusicService extends MediaBrowserServiceCompat {
         return ranked;
     }
 
+    /** Search results for Auto: matching albums and artists first, then songs. */
+    private List<MediaBrowserCompat.MediaItem> searchItems(String query) {
+        List<MediaBrowserCompat.MediaItem> out = new ArrayList<>();
+        if (query == null || query.trim().isEmpty()) return out;
+        String q = query.trim().toLowerCase(java.util.Locale.ROOT);
+        List<Song> albums = albumMatches(q);
+        for (int i = 0; i < albums.size() && i < 4; i++) {
+            Song s = albums.get(i);
+            String key = Library.albumKey(s);
+            String title = s.album == null || s.album.isEmpty() ? "Unknown album" : s.album;
+            out.add(browseItem(ALBUM_PREFIX + key, title, s.albumArtistLabel(),
+                    iconFor(ALBUM_PREFIX + key, s)));
+        }
+        List<Song> artists = artistMatches(q);
+        for (int i = 0; i < artists.size() && i < 4; i++) {
+            Song s = artists.get(i);
+            String key = Library.artistKey(s);
+            String title = s.artist == null || s.artist.isEmpty() ? "<unknown>" : s.artist;
+            out.add(browseItem(ARTIST_PREFIX + key, title,
+                    Library.artistTracks(autoSongs(), s) + " tracks", iconFor(ARTIST_PREFIX + key, s)));
+        }
+        int songs = 0;
+        for (Song s : searchSongs(q)) {
+            out.add(songItem(s));
+            if (++songs >= 30) break;
+        }
+        return out;
+    }
+
+    private List<Song> albumMatches(String query) {
+        String q = query.trim().toLowerCase(java.util.Locale.ROOT);
+        List<Song> out = new ArrayList<>();
+        for (Song s : Library.groupByAlbum(autoSongs())) {
+            if (s.album == null || s.album.isEmpty()) continue;
+            if (matchScore(s.album, q) > 0) out.add(s);
+        }
+        out.sort((a, b) -> Integer.compare(matchScore(b.album, q), matchScore(a.album, q)));
+        return out;
+    }
+
+    private List<Song> artistMatches(String query) {
+        String q = query.trim().toLowerCase(java.util.Locale.ROOT);
+        List<Song> out = new ArrayList<>();
+        for (Song s : Library.groupByArtist(autoSongs())) {
+            if (s.artist == null || s.artist.isEmpty()) continue;
+            if (matchScore(s.artist, q) > 0) out.add(s);
+        }
+        out.sort((a, b) -> Integer.compare(matchScore(b.artist, q), matchScore(a.artist, q)));
+        return out;
+    }
+
+    /** 4 = exact, 3 = prefix, 2 = contains, 0 = no match. */
+    private static int matchScore(String name, String query) {
+        if (name == null || query == null) return 0;
+        String n = name.toLowerCase(java.util.Locale.ROOT).trim();
+        if (n.isEmpty() || query.isEmpty()) return 0;
+        if (n.equals(query)) return 4;
+        if (n.startsWith(query)) return 3;
+        if (n.contains(query)) return 2;
+        if (n.length() >= 3 && query.contains(n)) return 2;
+        return 0;
+    }
+
+    private static final class SearchPlan {
+        final List<Song> songs;
+        final int index;
+        SearchPlan(List<Song> songs, int index) { this.songs = songs; this.index = index; }
+    }
+
+    /**
+     * Turns "play the album X", "play X" or "play music" into a queue. Album and
+     * artist names are recognised before song titles, so a spoken album starts
+     * at track one instead of a random matching song.
+     */
+    private SearchPlan planForSearch(String raw) {
+        if (raw == null) return null;
+        String q = raw.toLowerCase(java.util.Locale.ROOT).trim();
+        if (q.isEmpty()) return null;
+        boolean albumIntent = q.contains("album");
+        boolean artistIntent = q.contains("artist") || q.contains(" by ");
+        String cleaned = q.replaceAll("\\b(play|the|some|my|music|songs|song|album|artist|by)\\b", " ")
+                .replaceAll("\\s+", " ").trim();
+        if (cleaned.isEmpty()) {
+            List<Song> all = autoSongs();
+            return all.isEmpty() ? null : new SearchPlan(new ArrayList<>(all), 0);
+        }
+
+        List<Song> albumReps = albumMatches(cleaned);
+        List<Song> artistReps = artistMatches(cleaned);
+        Song album = albumReps.isEmpty() ? null : albumReps.get(0);
+        Song artist = artistReps.isEmpty() ? null : artistReps.get(0);
+
+        if (albumIntent && album != null) return albumPlan(album);
+        if (artistIntent && artist != null) return artistPlan(artist);
+        if (album != null) return albumPlan(album);
+        if (artist != null && matchScore(artist.artist, cleaned) >= 4) return artistPlan(artist);
+
+        List<Song> matches = searchSongs(cleaned);
+        if (matches.isEmpty() && !q.equals(cleaned)) matches = searchSongs(q);
+        if (!matches.isEmpty()) {
+            Song picked = matches.get(0);
+            List<Song> all = autoSongs();
+            int found = indexOfPath(all, picked.path);
+            return new SearchPlan(found >= 0 ? new ArrayList<>(all) : new ArrayList<>(matches),
+                    found >= 0 ? found : 0);
+        }
+        if (artist != null) return artistPlan(artist);
+        return null;
+    }
+
+    private SearchPlan albumPlan(Song representative) {
+        List<Song> songs = Library.ofAlbum(autoSongs(), representative);
+        return songs.isEmpty() ? null : new SearchPlan(songs, 0);
+    }
+
+    private SearchPlan artistPlan(Song representative) {
+        List<Song> songs = Library.ofArtist(autoSongs(), representative);
+        return songs.isEmpty() ? null : new SearchPlan(songs, 0);
+    }
+
     private static int indexOfPath(List<Song> songs, String path) {
         if (path == null) return -1;
         for (int i = 0; i < songs.size(); i++) {
@@ -882,15 +1034,13 @@ public class MusicService extends MediaBrowserServiceCompat {
                 }
             }
             List<Song> songs = resolveSongs(mediaItems);
+            boolean fromSearchPlan = false;
             if (songs.isEmpty() && searchQuery != null && !searchQuery.trim().isEmpty()) {
-                List<Song> matches = searchSongs(searchQuery);
-                if (!matches.isEmpty()) {
-                    // Voice "play X": start the best match and keep the library queue.
-                    Song picked = matches.get(0);
-                    List<Song> all = autoSongs();
-                    int found = indexOfPath(all, picked.path);
-                    songs = found >= 0 ? new ArrayList<>(all) : Collections.singletonList(picked);
-                    startIndex = found >= 0 ? found : 0;
+                SearchPlan plan = planForSearch(searchQuery);
+                if (plan != null) {
+                    songs = plan.songs;
+                    startIndex = plan.index;
+                    fromSearchPlan = true;
                 }
             }
             if (songs.isEmpty()) {
@@ -900,7 +1050,7 @@ public class MusicService extends MediaBrowserServiceCompat {
 
             List<Song> target;
             int at;
-            if (songs.size() == 1) {
+            if (!fromSearchPlan && songs.size() == 1) {
                 // Auto sends only the tapped song; continue with the full library.
                 List<Song> all = autoSongs();
                 int found = indexOfPath(all, songs.get(0).path);
@@ -953,7 +1103,7 @@ public class MusicService extends MediaBrowserServiceCompat {
     public void addToQueue(List<Song> songs) {
         queue.addAll(songs);
         if (index < 0 && !queue.isEmpty()) { index = 0; playCurrent(); }
-        else broadcast();
+        else { refreshWindow(); broadcast(); }
     }
 
     public void insertNext(Song song) {
@@ -961,6 +1111,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         at = Math.min(at, queue.size());
         queue.add(at, song);
         shiftShuffleForInsert(at);
+        refreshWindow();
         broadcast();
     }
 
@@ -972,7 +1123,8 @@ public class MusicService extends MediaBrowserServiceCompat {
         if (queue.isEmpty()) { index = -1; pause(); return; }
         if (pos < index) index--;
         else if (pos == index) index = Math.min(index, queue.size() - 1);
-        if (wasCurrent) playCurrent(); else broadcast();
+        if (wasCurrent) playCurrent();
+        else { refreshWindow(); broadcast(); }
     }
 
     /** Batch removal for multi-select; plays the next surviving track if needed. */
@@ -989,7 +1141,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         if (queue.isEmpty()) { index = -1; pause(); return; }
         index = Math.max(0, Math.min(index, queue.size() - 1));
         if (removedCurrent) playCurrent();
-        else broadcast();
+        else { refreshWindow(); broadcast(); }
     }
 
     public void reorder(int from, int to) {
@@ -1000,6 +1152,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         else if (from < index && to >= index) index--;
         else if (from > index && to <= index) index++;
         resetShuffleState();
+        refreshWindow();
         broadcast();
     }
 
@@ -1074,11 +1227,124 @@ public class MusicService extends MediaBrowserServiceCompat {
         if (fx != null) { fx.release(); fx = null; }
         try {
             player.stop();
-            player.setMediaItem(mediaItemFor(song));
+            pendingNextIndex = -1;
+            if (windowMode()) {
+                // Two-item window: ExoPlayer preloads the next track and joins them
+                // gaplessly; the window slides when the transition fires.
+                List<MediaItem> items = new ArrayList<>(2);
+                items.add(mediaItemFor(song));
+                pendingNextIndex = peekNextIndex();
+                if (pendingNextIndex >= 0) items.add(mediaItemFor(queue.get(pendingNextIndex)));
+                player.setMediaItems(items, 0, 0);
+            } else {
+                player.setMediaItem(mediaItemFor(song));
+            }
             player.prepare();
         } catch (Exception e) {
             next(true);
         }
+    }
+
+    /** True when the player holds a gapless [current, next] window instead of one item. */
+    private boolean windowMode() { return !crossfadeOn; }
+
+    /**
+     * Predicts the next queue index without consuming shuffle state. The index is
+     * committed by markShuffleStarted() only when the track actually starts.
+     */
+    private int peekNextIndex() {
+        if (queue.isEmpty() || index < 0) return -1;
+        if (repeat == 2) return index; // gapless repeat-one
+        if (sleepAtTrackEnd) return -1;
+        if (shuffle && queue.size() > 1) {
+            if (shuffleCursor >= 0 && shuffleCursor + 1 < shuffleHistory.size())
+                return shuffleHistory.get(shuffleCursor + 1);
+            List<Integer> candidates = new ArrayList<>();
+            for (int i = 0; i < queue.size(); i++) if (i != index) candidates.add(i);
+            if (candidates.isEmpty()) return -1;
+            List<Integer> unplayed = new ArrayList<>();
+            for (int i : candidates) if (!shufflePlayed.contains(i)) unplayed.add(i);
+            if (!unplayed.isEmpty()) return unplayed.get(random.nextInt(unplayed.size()));
+            if (repeat == 0) return -1;
+            // A full round is complete; pick from everyone but leave the reset to
+            // the real advance so history/back remains intact until the track starts.
+            return candidates.get(random.nextInt(candidates.size()));
+        }
+        int n = index + 1;
+        if (n < queue.size()) return n;
+        return repeat == 0 ? -1 : 0;
+    }
+
+    /** Appends the next track when the player currently holds only the active item. */
+    private void addWindowNext() {
+        if (!windowMode() || player == null || !prepared) return;
+        if (player.getMediaItemCount() != 1 || player.getCurrentMediaItemIndex() != 0) return;
+        pendingNextIndex = peekNextIndex();
+        if (pendingNextIndex < 0 || pendingNextIndex >= queue.size()) return;
+        try { player.addMediaItem(mediaItemFor(queue.get(pendingNextIndex))); } catch (Exception ignored) {}
+    }
+
+    /** Keeps the window in sync after a queue edit without restarting playback. */
+    private void refreshWindow() {
+        if (!windowMode() || player == null || !prepared || index < 0 || index >= queue.size()) return;
+        try {
+            int current = player.getCurrentMediaItemIndex();
+            int count = player.getMediaItemCount();
+            if (count > current + 1) player.removeMediaItems(current + 1, count);
+            if (current > 0) player.removeMediaItems(0, current);
+            pendingNextIndex = -1;
+            addWindowNext();
+        } catch (Exception ignored) {}
+    }
+
+    /** Called when ExoPlayer moves to another item; updates queue state and slides the window. */
+    private void onWindowTransition(int reason) {
+        if (!windowMode() || !prepared) return;
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) return;
+
+        int newIndex;
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
+            MediaItem item = player.getCurrentMediaItem();
+            Song picked = item == null ? null : songForMediaId(item.mediaId);
+            newIndex = picked == null ? -1 : indexOfPath(queue, picked.path);
+        } else {
+            newIndex = pendingNextIndex;
+        }
+        if (newIndex < 0 || newIndex >= queue.size()) return;
+
+        boolean repeatOne = repeat == 2 && newIndex == index;
+        if (newIndex == index && !repeatOne) {
+            // Caused by our own playlist edit; keep the window valid.
+            refreshWindow();
+            return;
+        }
+
+        index = newIndex;
+        if (!repeatOne) {
+            Song now = queue.get(index);
+            history.record(now);
+            markShuffleStarted();
+            accent = Art.accent(Art.get(this, now));
+        }
+
+        if (sleepAtTrackEnd) {
+            sleepAtTrackEnd = false;
+            try { player.pause(); player.seekTo(0); } catch (Exception ignored) {}
+        }
+
+        try {
+            int current = player.getCurrentMediaItemIndex();
+            if (current > 0) player.removeMediaItems(0, current);
+            int count = player.getMediaItemCount();
+            if (count > 1) player.removeMediaItems(1, count);
+        } catch (Exception ignored) {}
+        pendingNextIndex = -1;
+        addWindowNext();
+        applyVolume();
+        applySpeed(player);
+        startForeground(NOTIFICATION_ID, notification());
+        notifyWidget();
+        broadcast();
     }
 
     private void maybeCrossfade() {
@@ -1153,6 +1419,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         incomingPrepared = false;
         crossfading = false;
         try { old.release(); } catch (Exception ignored) {}
+        pendingNextIndex = -1;
         if (fx != null) { fx.release(); fx = null; }
         fx = incomingFx;
         incomingFx = null;
@@ -1325,6 +1592,7 @@ public class MusicService extends MediaBrowserServiceCompat {
             if (prepared) {
                 try {
                     applyVolume();
+                    if (windowMode()) addWindowNext();
                     player.play();
                     applySpeed(player);
                     history.touch(current());
@@ -1368,9 +1636,14 @@ public class MusicService extends MediaBrowserServiceCompat {
         shuffle = value;
         prefs.edit().putBoolean("shuffle", value).apply();
         resetShuffleState();
+        refreshWindow();
         broadcast();
     }
-    public void cycleRepeat() { repeat = (repeat + 1) % 3; broadcast(); }
+    public void cycleRepeat() {
+        repeat = (repeat + 1) % 3;
+        refreshWindow();
+        broadcast();
+    }
     public void setSpeed(float value) {
         speed = value;
         if (isPlaying()) applySpeed(player);
@@ -1387,6 +1660,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         sleepFading = false;
         fadeScale = 1f;
         sleepUntil = minutes <= 0 ? 0 : System.currentTimeMillis() + minutes * 60_000L;
+        refreshWindow();
         applyVolume();
         broadcast();
     }
@@ -1400,6 +1674,7 @@ public class MusicService extends MediaBrowserServiceCompat {
             fadeScale = 1f;
             applyVolume();
         }
+        refreshWindow();
         broadcast();
     }
 
@@ -1420,9 +1695,33 @@ public class MusicService extends MediaBrowserServiceCompat {
     }
 
     public void setCrossfade(boolean on) {
+        boolean was = crossfadeOn;
         crossfadeOn = on;
         prefs.edit().putBoolean("crossfade", on).apply();
-        if (!on) cancelCrossfade();
+        if (!on) {
+            cancelCrossfade();
+            if (was && prepared && player != null) {
+                // Keep the current track playing and append the next one so the
+                // switch to gapless mode does not need a restart.
+                try {
+                    int current = player.getCurrentMediaItemIndex();
+                    int count = player.getMediaItemCount();
+                    if (count > current + 1) player.removeMediaItems(current + 1, count);
+                    if (current > 0) player.removeMediaItems(0, current);
+                    pendingNextIndex = -1;
+                    addWindowNext();
+                } catch (Exception ignored) {}
+            }
+        } else if (!was && prepared && player != null) {
+            // Crossfade owns the boundary again; drop the preloaded item.
+            try {
+                int current = player.getCurrentMediaItemIndex();
+                int count = player.getMediaItemCount();
+                if (count > current + 1) player.removeMediaItems(current + 1, count);
+                if (current > 0) player.removeMediaItems(0, current);
+            } catch (Exception ignored) {}
+            pendingNextIndex = -1;
+        }
         broadcast();
     }
 
