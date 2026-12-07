@@ -81,6 +81,7 @@ android {
 
 dependencies {
     implementation("androidx.media3:media3-exoplayer:1.11.1")
+    implementation("androidx.media3:media3-session:1.11.1")
 }
 
 // Publish the APK at the repo root, matching the previous build script so the

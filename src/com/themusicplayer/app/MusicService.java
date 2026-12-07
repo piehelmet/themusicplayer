@@ -10,15 +10,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
-import android.media.MediaMetadata;
 import android.media.audiofx.BassBoost;
 import android.media.audiofx.Equalizer;
 import android.media.audiofx.LoudnessEnhancer;
-import android.media.session.MediaSession;
-import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Build;
@@ -26,9 +24,12 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.util.LruCache;
 
 import androidx.media3.common.C;
+import androidx.media3.common.ForwardingPlayer;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.audio.AudioProcessor;
@@ -36,10 +37,12 @@ import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
+import androidx.media3.session.MediaSession;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -72,6 +75,8 @@ public class MusicService extends Service {
     private AudioFx fx;
     private AudioFx incomingFx;
     private SharedPreferences prefs;
+    /** JPEG bytes for the system media card; keyed by track path. */
+    private final LruCache<String, byte[]> artworkCache = new LruCache<>(8);
 
     private final List<Song> queue = new ArrayList<>();
     private int index = -1;
@@ -193,6 +198,62 @@ public class MusicService extends Service {
         public MusicService getService() { return MusicService.this; }
     }
 
+    /**
+     * Player facade exposed through the Media3 session. Transport commands are routed
+     * back through the service so the notification, wake lock, shuffle history and
+     * crossfade behave exactly like the in-app controls. State queries delegate to the
+     * active ExoPlayer; the session is pointed at a new facade after each crossfade.
+     */
+    private final class SessionPlayer extends ForwardingPlayer {
+        SessionPlayer(Player player) { super(player); }
+
+        @Override public void play() { MusicService.this.play(); }
+        @Override public void pause() { MusicService.this.pause(); }
+        @Override public void stop() { MusicService.this.pause(); }
+
+        @Override public void setPlayWhenReady(boolean playWhenReady) {
+            if (playWhenReady) MusicService.this.play();
+            else MusicService.this.pause();
+        }
+
+        @Override public void seekTo(long positionMs) { MusicService.this.seek((int) positionMs); }
+        @Override public void seekTo(int mediaItemIndex, long positionMs) {
+            MusicService.this.seek((int) positionMs);
+        }
+        @Override public void seekToNext() { MusicService.this.next(true); }
+        @Override public void seekToNextMediaItem() { MusicService.this.next(true); }
+        @Override public void seekToPrevious() { MusicService.this.prev(); }
+        @Override public void seekToPreviousMediaItem() { MusicService.this.prev(); }
+        @Override public void seekBack() { MusicService.this.seek(Math.max(0, position() - 10_000)); }
+        @Override public void seekForward() { MusicService.this.seek(position() + 10_000); }
+        @Override public void setPlaybackSpeed(float value) { MusicService.this.setSpeed(value); }
+
+        @Override public Player.Commands getAvailableCommands() {
+            return super.getAvailableCommands().buildUpon()
+                    .addAll(Player.COMMAND_SEEK_TO_NEXT,
+                            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                            Player.COMMAND_SEEK_TO_PREVIOUS,
+                            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                            Player.COMMAND_SEEK_BACK,
+                            Player.COMMAND_SEEK_FORWARD)
+                    .build();
+        }
+
+        @Override public boolean isCommandAvailable(int command) {
+            switch (command) {
+                case Player.COMMAND_SEEK_TO_NEXT:
+                case Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM:
+                case Player.COMMAND_SEEK_TO_PREVIOUS:
+                case Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM:
+                case Player.COMMAND_SEEK_BACK:
+                case Player.COMMAND_SEEK_FORWARD:
+                    return true;
+                default:
+                    return super.isCommandAvailable(command);
+            }
+        }
+    }
+
     /** Effects bound to one MediaPlayer session. Crossfade keeps one set per player. */
     private static final class AudioFx {
         final Equalizer eq;
@@ -273,19 +334,12 @@ public class MusicService extends Service {
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         registerAudioWatchers();
         player = newPlayer(true);
-        session = new MediaSession(this, "TheMusicPlayer");
-        session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
-        session.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { play(); }
-            @Override public void onPause() { pause(); }
-            @Override public void onSkipToNext() { next(true); }
-            @Override public void onSkipToPrevious() { prev(); }
-            @Override public void onSeekTo(long pos) { seek((int) pos); }
-            @Override public void onStop() { pause(); }
-        });
-        session.setSessionActivity(PendingIntent.getActivity(this, 0,
-                new Intent(this, MainActivity.class),
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        session = new MediaSession.Builder(this, new SessionPlayer(player))
+                .setId("TheMusicPlayer")
+                .setSessionActivity(PendingIntent.getActivity(this, 0,
+                        new Intent(this, MainActivity.class),
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .build();
 
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "themusicplayer:playback");
@@ -293,7 +347,6 @@ public class MusicService extends Service {
         restoreState();
         // Opening the app never starts playback; the restored queue stays paused.
         resumeOnFocusGain = false;
-        updateState(PlaybackState.STATE_PAUSED);
         handler.post(tick);
     }
 
@@ -436,17 +489,12 @@ public class MusicService extends Service {
         if (autoPlayOnReady && focusGranted) {
             try { player.play(); } catch (Exception ignored) {}
             applySpeed(player);
-            session.setActive(true);
             if (!wakeLock.isHeld()) wakeLock.acquire(10 * 60 * 1000L);
             if (song != null) history.record(song);
             markShuffleStarted();
-            updateState(PlaybackState.STATE_PLAYING);
             startForeground(NOTIFICATION_ID, notification());
-        } else {
-            updateState(PlaybackState.STATE_PAUSED);
         }
         if (song != null) accent = Art.accent(Art.get(this, song));
-        updateMetadata();
         notifyWidget();
         broadcast();
     }
@@ -580,6 +628,47 @@ public class MusicService extends Service {
 
     // ------------------------------------------------------- Playback
 
+    /** Builds the MediaItem for a track, including the metadata the system UI reads. */
+    private MediaItem mediaItemFor(Song song) {
+        MediaMetadata.Builder md = new MediaMetadata.Builder()
+                .setTitle(song.title == null ? song.fileName : song.title)
+                .setArtist(song.artist == null ? "<unknown>" : song.artist)
+                .setAlbumArtist(song.albumArtistLabel())
+                .setIsPlayable(true);
+        if (song.album != null && !song.album.isEmpty()) md.setAlbumTitle(song.album);
+        if (song.track > 0) md.setTrackNumber(song.track);
+        if (song.disc > 0) md.setDiscNumber(song.disc);
+        if (song.year > 0) md.setReleaseYear(song.year);
+        if (song.durationMs > 0) md.setDurationMs(song.durationMs);
+        Bitmap art = Art.get(this, song);
+        if (art != null) {
+            byte[] bytes = artworkBytes(song, art);
+            if (bytes != null) {
+                md.setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER);
+            }
+        }
+        return new MediaItem.Builder()
+                .setUri(Uri.fromFile(new File(song.path)))
+                .setMediaMetadata(md.build())
+                .build();
+    }
+
+    /** JPEG bytes for the system media card, cached so track changes do not recompress. */
+    private byte[] artworkBytes(Song song, Bitmap art) {
+        if (song.path == null) return null;
+        byte[] cached = artworkCache.get(song.path);
+        if (cached != null) return cached;
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            art.compress(Bitmap.CompressFormat.JPEG, 85, out);
+            byte[] bytes = out.toByteArray();
+            artworkCache.put(song.path, bytes);
+            return bytes;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     private void playCurrent() {
         pendingSeekMs = 0;
         playCurrent(true);
@@ -602,7 +691,7 @@ public class MusicService extends Service {
         if (fx != null) { fx.release(); fx = null; }
         try {
             player.stop();
-            player.setMediaItem(MediaItem.fromUri(Uri.fromFile(new File(song.path))));
+            player.setMediaItem(mediaItemFor(song));
             player.prepare();
         } catch (Exception e) {
             next(true);
@@ -634,7 +723,7 @@ public class MusicService extends Service {
             incomingIndex = nextIndex;
             incoming = newPlayer(false);
             Song incomingSong = queue.get(nextIndex);
-            incoming.setMediaItem(MediaItem.fromUri(Uri.fromFile(new File(incomingSong.path))));
+            incoming.setMediaItem(mediaItemFor(incomingSong));
             incoming.prepare();
         } catch (Exception e) {
             cancelCrossfade();
@@ -669,6 +758,7 @@ public class MusicService extends Service {
         ExoPlayer next = incoming;
         if (next == null) { crossfading = false; return; }
         player = next;
+        session.setPlayer(new SessionPlayer(next));
         mixer = incomingMixer;
         incomingMixer = null;
         incoming = null;
@@ -687,8 +777,6 @@ public class MusicService extends Service {
         applySpeed(player);
         applyVolume();
         accent = Art.accent(Art.get(this, current()));
-        updateState(PlaybackState.STATE_PLAYING);
-        updateMetadata();
         startForeground(NOTIFICATION_ID, notification());
         notifyWidget();
         broadcast();
@@ -860,9 +948,7 @@ public class MusicService extends Service {
                 } catch (Exception e) { playCurrent(); return; }
             } else { playCurrent(); return; }
         }
-        session.setActive(true);
         if (!wakeLock.isHeld()) wakeLock.acquire(10 * 60 * 1000L);
-        updateState(PlaybackState.STATE_PLAYING);
         startForeground(NOTIFICATION_ID, notification());
         notifyWidget();
         broadcast();
@@ -873,7 +959,6 @@ public class MusicService extends Service {
         sleepFading = false;
         cancelCrossfade();
         try { if (player != null) player.pause(); } catch (Exception ignored) {}
-        updateState(PlaybackState.STATE_PAUSED);
         if (wakeLock.isHeld()) wakeLock.release();
         stopForeground(false);
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
@@ -1229,34 +1314,6 @@ public class MusicService extends Service {
         } catch (Exception ignored) {}
     }
 
-    private void updateState(int state) {
-        PlaybackState.Builder b = new PlaybackState.Builder()
-                .setState(state, position(), speed)
-                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE |
-                        PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS |
-                        PlaybackState.ACTION_SEEK_TO);
-        session.setPlaybackState(b.build());
-    }
-
-    private void updateMetadata() {
-        Song s = current();
-        if (s == null) return;
-        MediaMetadata.Builder b = new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, s.title == null ? s.fileName : s.title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, s.artist == null ? "<unknown>" : s.artist)
-                .putString(MediaMetadata.METADATA_KEY_ALBUM, s.album == null ? "" : s.album)
-                .putString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST, s.albumArtistLabel())
-                .putLong(MediaMetadata.METADATA_KEY_TRACK_NUMBER, s.track)
-                .putLong(MediaMetadata.METADATA_KEY_DISC_NUMBER, s.disc)
-                .putLong(MediaMetadata.METADATA_KEY_YEAR, s.year)
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, s.durationMs);
-        if (s.path != null) {
-            android.graphics.Bitmap art = Art.get(this, s);
-            if (art != null) b.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
-        }
-        session.setMetadata(b.build());
-    }
-
     private PendingIntent servicePi(String action) {
         return PendingIntent.getService(this, action.hashCode(),
                 new Intent(this, MusicService.class).setAction(action),
@@ -1288,7 +1345,7 @@ public class MusicService extends Service {
                 "Next", servicePi(ACTION_NEXT)).build());
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             b.setStyle(new Notification.MediaStyle()
-                    .setMediaSession(session.getSessionToken())
+                    .setMediaSession(session.getPlatformToken())
                     .setShowActionsInCompactView(0, 1, 2));
         }
         return b.build();
@@ -1299,13 +1356,12 @@ public class MusicService extends Service {
         handler.removeCallbacks(tick);
         unregisterAudioWatchers();
         cancelCrossfade();
+        try { session.release(); } catch (Exception ignored) {}
         try { player.stop(); player.release(); } catch (Exception ignored) {}
         if (fx != null) { fx.release(); fx = null; }
         if (incomingFx != null) { incomingFx.release(); incomingFx = null; }
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         abandonFocus();
-        session.setActive(false);
-        session.release();
         super.onDestroy();
     }
 }

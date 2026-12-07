@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.0** (latest) — playback moved to **AndroidX Media3 / ExoPlayer** and the build to **Gradle + AGP**; same offline app, wider codec support, `minSdk` is now 23
+- **v6.1** (latest) — transport and metadata now run on **Media3 `MediaSession`**: the system media card and lock screen show live position, title, artist and cover art, while play/pause/next/previous still go through the app's own queue and shuffle logic
+- **v6.0** — playback moved to **AndroidX Media3 / ExoPlayer** and the build to **Gradle + AGP**; same offline app, wider codec support, `minSdk` is now 23
 - **v5.17** — GitHub Actions builds every push and publishes a release with the signed APK on each `v*` tag
 - **v5.16** — releases are now signed with a dedicated 4096-bit release key instead of the debug key
 - **v5.15** — **Tron: Legacy** adds a third Grid variant that blends cyan and orange with a subtle CRT scanline/refresh overlay, dual-colour meters and an orange active row
@@ -69,6 +70,7 @@ onward are signed with the project release key; earlier APKs were debug-signed. 
 
 ### Playback engine
 - **Media3 / ExoPlayer** engine: the queue, crossfade, ReplayGain, speed and effects all run on ExoPlayer, with a small PCM processor providing stereo balance
+- **Media3 `MediaSession`** transport: the system media card, lock screen and Bluetooth controls get live position plus title/artist/artwork, and their commands are routed back through the app's queue, shuffle and crossfade logic
 - Queue with shuffle, repeat off/all/one, play-next, add-to-queue, remove and reorder (drag or menu)
 - **Crossfade** between tracks with adjustable 2–15 s fade length
 - **ReplayGain** volume normalization (track/album tags, with fallback), now peak-aware:
