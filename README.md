@@ -5,7 +5,7 @@ Musicolet's code, branding, assets, or licensing.
 
 ## APK
 
-`TheMusicPlayer.apk` — signed with a local debug key, ready to install.
+`TheMusicPlayer.apk` — signed with the project's release key, ready to install.
 
 ```
 adb install -r TheMusicPlayer.apk
@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 21 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v5.15** (latest) — **Tron: Legacy** adds a third Grid variant that blends cyan and orange with a subtle CRT scanline/refresh overlay, dual-colour meters and an orange active row
+- **v5.16** (latest) — releases are now signed with a dedicated 4096-bit release key instead of the debug key
+- **v5.15** — **Tron: Legacy** adds a third Grid variant that blends cyan and orange with a subtle CRT scanline/refresh overlay, dual-colour meters and an orange active row
 - **v5.14** — Tron and Tron: Clu use the bundled **Orbitron** face, and the JDK crest now recolours to each theme's ink and accent instead of sitting on a fixed black tile
 - **v5.13** — the header now uses the **JDK crest logo** instead of the app-name text, and the Tron themes drop monospace for the standard app typeface
 - **v5.12** — **Tron** and **Tron: Clu** themes: a full neon Grid UI with an animated perspective floor, glowing horizon, disc-style transport controls, luminous sliders and themed cover grid placeholders
@@ -42,8 +43,8 @@ Tagged builds with attached APKs are on the [GitHub Releases page](../../release
 - **v3.0** — complete UI redesign
 - **v2.0** — first published feature build
 
-The raw `TheMusicPlayer.apk` on `main` always tracks the latest build. Historical APKs
-were rebuilt from their tagged commits and are debug-signed with the same key. The Android
+The raw `TheMusicPlayer.apk` on `main` always tracks the latest build. Builds from v5.16
+onward are signed with the project release key; earlier APKs were debug-signed. The Android
 `versionName` remains `1.0`; release tags track UI milestones.
 
 ## Included in v2
@@ -130,6 +131,22 @@ own `~/.android/debug.keystore`, creating one if needed.
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
+### Release signing
+
+Releases use a dedicated 4096-bit RSA key instead of the debug key. Create it once:
+
+```
+powershell -ExecutionPolicy Bypass -File make-keystore.ps1
+```
+
+That writes `release.jks` and `keystore.properties` next to the script. Both are git-ignored;
+**back them up somewhere safe** — losing the key means the app can never be updated under the
+same identity. `build.ps1` reads `keystore.properties` and signs with that key automatically,
+falling back to the debug key only when the file is missing.
+
+Because the release key differs from the debug key, installing over an older debug build needs
+a one-time `adb uninstall com.themusicplayer.app` first.
+
 To install on a connected phone/emulator (USB debugging enabled), double-click `install.cmd`
 or run `adb install -r TheMusicPlayer.apk`. No device is required to produce the APK.
 
@@ -140,6 +157,9 @@ with `d8`, aligns with `zipalign`, and signs with `apksigner`. Output is `TheMus
 
 ```
 AndroidManifest.xml
+build.ps1                 build + sign (release key when keystore.properties exists)
+make-keystore.ps1         creates the release keystore and passwords
+install.cmd               adb install helper
 res/layout/widget.xml
 res/drawable/widget_bg.xml
 res/drawable-nodpi/logo.png
@@ -177,5 +197,5 @@ Orbitron is © The Orbitron Project Authors and is bundled under the SIL Open Fo
 ## Roadmap
 
 Chromecast / Cast SDK integration (needs internet permission and Google Play services),
-true gapless decoding for formats that support it, a release signing key instead of the
-debug key, and a Play Store listing.
+true gapless decoding for formats that support it, CI builds that produce the APK on every
+tag, and a Play Store listing.

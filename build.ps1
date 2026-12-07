@@ -86,17 +86,48 @@ Write-Host '== 6/7 Zipalign =='
 if ($LASTEXITCODE) { throw 'zipalign failed' }
 
 Write-Host '== 7/7 Sign =='
-$ks = Join-Path $env:USERPROFILE '.android\debug.keystore'
-if (-not (Test-Path $ks)) {
-    New-Item -ItemType Directory -Force -Path (Split-Path $ks) | Out-Null
-    & (Join-Path $jdk 'bin\keytool.exe') -genkeypair -v `
-        -keystore $ks -storepass android -keypass android `
-        -alias androiddebugkey -dname 'CN=Android Debug,O=Android,C=US' `
-        -keyalg RSA -keysize 2048 -validity 10950
+
+# Release signing: keystore.properties is git-ignored and holds the store file,
+# passwords and alias created by make-keystore.ps1. Falls back to the debug key
+# when it is absent so local/experimental builds still work.
+$propsFile = Join-Path $project 'keystore.properties'
+$spectrum = @{}
+if (Test-Path $propsFile) {
+    foreach ($line in Get-Content $propsFile) {
+        if ($line -match '^\s*([^#=]+?)\s*=\s*(.*?)\s*$') {
+            $spectrum[$matches[1]] = $matches[2]
+        }
+    }
 }
-& (Join-Path $bt 'apksigner.bat') sign `
-    --ks $ks --ks-pass pass:android --key-pass pass:android `
-    --out (Join-Path $project 'TheMusicPlayer.apk') (Join-Path $out 'aligned.apk')
+
+if ($spectrum.Count) {
+    $ks = Join-Path $project $spectrum['storeFile']
+    if (-not (Test-Path $ks)) { throw "Release keystore not found at $ks (check keystore.properties)." }
+    $alias = $spectrum['keyAlias']
+    if (-not $alias) { $alias = 'themusicplayer' }
+    $storePass = $spectrum['storePassword']
+    $keyPass   = if ($spectrum['keyPassword']) { $spectrum['keyPassword'] } else { $storePass }
+    if (-not $storePass) { throw 'keystore.properties has no storePassword.' }
+    Write-Host "   Using release key: $([IO.Path]::GetFileName($ks)) (alias $alias)"
+
+    & (Join-Path $bt 'apksigner.bat') sign `
+        --ks $ks --ks-pass "pass:$storePass" --key-pass "pass:$keyPass" `
+        --ks-key-alias $alias `
+        --out (Join-Path $project 'TheMusicPlayer.apk') (Join-Path $out 'aligned.apk')
+} else {
+    Write-Host '   No keystore.properties - signing with the debug key.'
+    $ks = Join-Path $env:USERPROFILE '.android\debug.keystore'
+    if (-not (Test-Path $ks)) {
+        New-Item -ItemType Directory -Force -Path (Split-Path $ks) | Out-Null
+        & (Join-Path $jdk 'bin\keytool.exe') -genkeypair -v `
+            -keystore $ks -storepass android -keypass android `
+            -alias androiddebugkey -dname 'CN=Android Debug,O=Android,C=US' `
+            -keyalg RSA -keysize 2048 -validity 10950
+    }
+    & (Join-Path $bt 'apksigner.bat') sign `
+        --ks $ks --ks-pass pass:android --key-pass pass:android `
+        --out (Join-Path $project 'TheMusicPlayer.apk') (Join-Path $out 'aligned.apk')
+}
 if ($LASTEXITCODE) { throw 'apksigner failed' }
 
 & (Join-Path $bt 'apksigner.bat') verify --print-certs (Join-Path $project 'TheMusicPlayer.apk')
