@@ -83,7 +83,8 @@ jobs:
                 Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
           $certs = & (Join-Path $bt.FullName 'apksigner.bat') verify --print-certs TheMusicPlayer.apk
           $certs | Write-Host
-          if ($env:SIGNED -eq 'true' -and ($certs -notmatch 'CN=The Music Player')) {
+          $certsText = $certs | Out-String
+          if ($env:SIGNED -eq 'true' -and ($certsText -notmatch 'CN=The Music Player')) {
               throw 'Build was not signed with the release key.'
           }
 
@@ -116,7 +117,7 @@ jobs:
           - Signed with the project release key (CN=The Music Player).
           "@
           gh release view $tag --json tagName 2>$null | Out-Null
-          if ($?) {
+          if ($LASTEXITCODE -eq 0) {
               gh release upload $tag TheMusicPlayer.apk --clobber
           } else {
               gh release create $tag TheMusicPlayer.apk --title $tag --notes $notes
