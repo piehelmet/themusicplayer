@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.1** (latest) — transport and metadata now run on **Media3 `MediaSession`**: the system media card and lock screen show live position, title, artist and cover art, while play/pause/next/previous still go through the app's own queue and shuffle logic
+- **v6.2** (latest) — **Android Auto** support: the car can browse Songs, Albums, Artists and Playlists and start playback through the app's own queue; the same Media3 session also drives Bluetooth, lock-screen and Wear media controls
+- **v6.1** — transport and metadata now run on **Media3 `MediaSession`**: the system media card and lock screen show live position, title, artist and cover art, while play/pause/next/previous still go through the app's own queue and shuffle logic
 - **v6.0** — playback moved to **AndroidX Media3 / ExoPlayer** and the build to **Gradle + AGP**; same offline app, wider codec support, `minSdk` is now 23
 - **v5.17** — GitHub Actions builds every push and publishes a release with the signed APK on each `v*` tag
 - **v5.16** — releases are now signed with a dedicated 4096-bit release key instead of the debug key
@@ -71,6 +72,7 @@ onward are signed with the project release key; earlier APKs were debug-signed. 
 ### Playback engine
 - **Media3 / ExoPlayer** engine: the queue, crossfade, ReplayGain, speed and effects all run on ExoPlayer, with a small PCM processor providing stereo balance
 - **Media3 `MediaSession`** transport: the system media card, lock screen and Bluetooth controls get live position plus title/artist/artwork, and their commands are routed back through the app's queue, shuffle and crossfade logic
+- **Android Auto / media browsing**: `MusicService` is also a `MediaBrowserService`; Auto (and other media browsers) can browse Songs, Albums, Artists and Playlists with artwork, then start playback that continues through the app's queue. A `playFromMediaId` request opens the full library at the chosen track
 - Queue with shuffle, repeat off/all/one, play-next, add-to-queue, remove and reorder (drag or menu)
 - **Crossfade** between tracks with adjustable 2–15 s fade length
 - **ReplayGain** volume normalization (track/album tags, with fallback), now peak-aware:
@@ -191,10 +193,11 @@ res/drawable/ic_launcher_foreground.xml
 res/mipmap/ic_launcher.png, ic_launcher_round.png
 res/mipmap-anydpi-v26/ic_launcher.xml, ic_launcher_round.xml
 res/xml/widget_info.xml
+res/xml/automotive_app_desc.xml   declares media support to Android Auto
 res/values/styles.xml, colors.xml
 src/com/themusicplayer/app/
     MainActivity.java        UI, browsing, menus, dialogs, animations
-    MusicService.java        Media3 playback engine, crossfade, ReplayGain, MediaSession, notification, equalizer
+    MusicService.java        Media3 playback engine, crossfade, ReplayGain, media session/browser, notification, equalizer
     BalanceProcessor.java    stereo-balance PCM processor for the Media3 audio sink
     Library.java             MediaStore queries, sorting, filtering, grouping, genres
     Art.java                 embedded cover art, cache, colour extraction, rounded covers
