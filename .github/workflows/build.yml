@@ -4,7 +4,7 @@ name: Build APK
 # a GitHub release with the signed APK attached.
 on:
   push:
-    branches: [main]
+    branches: [main, 'v6.*']
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -28,6 +28,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Install SDK packages
         shell: pwsh
@@ -71,7 +74,7 @@ jobs:
 
       - name: Build
         shell: pwsh
-        run: ./build.ps1
+        run: ./gradlew.bat :app:releaseApk --stacktrace
 
       - name: Check signature
         shell: pwsh

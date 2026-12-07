@@ -1,8 +1,11 @@
 build/
 *.idsig
+.gradle/
+local.properties
 
 # Release signing material - never commit
 keystore.properties
 release.jks
 *.keystore
 !debug.keystore
+TheMusicPlayer-debug.apk

@@ -123,14 +123,18 @@ removes a single entry, and the ⋯ menu offers **Clear history**.
 
 ## Build
 
-Requires a JDK (17+), Android SDK build-tools and an Android platform (android-35 preferred).
-`build.ps1` auto-detects `ANDROID_HOME`/`ANDROID_SDK_ROOT` (or `%LOCALAPPDATA%\Android\Sdk`),
-the newest installed build-tools, and `JAVA_HOME` (or `javac` on PATH). It signs with your
-own `~/.android/debug.keystore`, creating one if needed.
+Requires a JDK (17+) and the Android SDK (platform 35, build-tools 35.0.0). Point Gradle at
+the SDK with `ANDROID_HOME`/`ANDROID_SDK_ROOT` or a local `local.properties` containing
+`sdk.dir`. Then:
 
 ```
-powershell -ExecutionPolicy Bypass -File build.ps1
+gradlew.bat :app:releaseApk
 ```
+
+This produces `app/build/outputs/apk/release/app-release.apk` and copies it to
+`TheMusicPlayer.apk` at the repository root. `gradlew.bat :app:debugApk` does the same for a
+debug build. Everything else (resources, Java, DEX, zipalign, signing) is handled by Android
+Gradle Plugin 9.
 
 ### Release signing
 
@@ -140,18 +144,18 @@ Releases use a dedicated 4096-bit RSA key instead of the debug key. Create it on
 powershell -ExecutionPolicy Bypass -File make-keystore.ps1
 ```
 
-That writes `release.jks` and `keystore.properties` next to the script. Both are git-ignored;
-**back them up somewhere safe** — losing the key means the app can never be updated under the
-same identity. `build.ps1` reads `keystore.properties` and signs with that key automatically,
-falling back to the debug key only when the file is missing.
+That writes `release.jks` and `keystore.properties` at the repository root. Both are
+git-ignored; **back them up somewhere safe** — losing the key means the app can never be
+updated under the same identity. Gradle reads `keystore.properties` and signs with that key
+automatically, falling back to the debug key only when the file is missing.
 
 Because the release key differs from the debug key, installing over an older debug build needs
 a one-time `adb uninstall com.themusicplayer.app` first.
 
 ### Continuous integration
 
-`.github/workflows/build.yml` builds the APK on every push and pull request using the same
-`build.ps1`. On a `v*` tag it also publishes a GitHub release with the signed APK attached.
+`.github/workflows/build.yml` builds the APK on every push and pull request with the same
+Gradle tasks. On a `v*` tag it also publishes a GitHub release with the signed APK attached.
 The workflow restores the release keystore from repository secrets:
 
 | Secret | Purpose |
@@ -166,14 +170,13 @@ key and skips publication, so nothing leaks and the job still verifies compilati
 To install on a connected phone/emulator (USB debugging enabled), double-click `install.cmd`
 or run `adb install -r TheMusicPlayer.apk`. No device is required to produce the APK.
 
-The script compiles resources with `aapt2`, Java sources with `javac`, converts to DEX
-with `d8`, aligns with `zipalign`, and signs with `apksigner`. Output is `TheMusicPlayer.apk`.
-
 ## Source layout
 
 ```
 AndroidManifest.xml
-build.ps1                 build + sign (release key when keystore.properties exists)
+settings.gradle.kts, build.gradle.kts, gradle.properties
+app/build.gradle.kts      module config: SDK levels, signing, dependencies, APK copy
+gradlew, gradlew.bat, gradle/wrapper/
 make-keystore.ps1         creates the release keystore and passwords
 install.cmd               adb install helper
 res/layout/widget.xml
