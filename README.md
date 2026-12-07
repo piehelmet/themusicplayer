@@ -51,8 +51,10 @@ Tagged builds with attached APKs are on the [GitHub Releases page](../../release
 - **v2.0** — first published feature build
 
 The raw `TheMusicPlayer.apk` on `main` always tracks the latest build. Builds from v5.16
-onward are signed with the project release key; earlier APKs were debug-signed. The Android
-`versionName` remains `1.0`; release tags track UI milestones.
+onward are signed with the project release key; earlier APKs were debug-signed. The APK
+version now follows the release tag: `v6.5.1` reports `versionName 6.5.1` and
+`versionCode 60501`. Builds from `main` between releases use the last tag with a `-dev`
+suffix (for example `6.5.1-dev`).
 
 ## Included in v2
 

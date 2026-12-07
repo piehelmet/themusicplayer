@@ -2831,7 +2831,8 @@ public class MainActivity extends Activity {
 
     private void about() {
         new AlertDialog.Builder(this).setTitle("The music player")
-                .setMessage("An original, offline music player.\n\n"
+                .setMessage("Version " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")\n\n"
+                        + "An original, offline music player.\n\n"
                         + "High-end translucent UI with Obsidian, Ivory, Aurora, Porcelain, Glass, Blade Runner, Tron, Tron: Clu and Tron: Legacy themes, "
                         + "optional spectrum visualizer, animated ambient backgrounds, "
                         + "album art, crossfade, ReplayGain, EQ, bass, loudness, playlists with M3U/PLS "

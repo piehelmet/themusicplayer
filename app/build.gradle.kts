@@ -4,6 +4,32 @@ plugins {
     id("com.android.application")
 }
 
+/** Runs git in the repo; returns trimmed output or null when unavailable. */
+fun gitOutput(vararg args: String): String? = try {
+    val process = ProcessBuilder(listOf("git") + args)
+        .directory(rootDir)
+        .redirectErrorStream(true)
+        .start()
+    val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+    if (process.waitFor() == 0 && output.isNotEmpty()) output else null
+} catch (e: Exception) {
+    null
+}
+
+// Release tags drive the APK version: v6.5 -> 6.5 / 60500. Builds from main
+// between releases advertise the last tag with a -dev suffix.
+val exactTag = gitOutput("describe", "--tags", "--exact-match")
+val latestTag = exactTag ?: gitOutput("describe", "--tags", "--abbrev=0")
+val tagVersion = (latestTag ?: "v1.0").removePrefix("v")
+val appVersionName = if (exactTag != null) tagVersion else "$tagVersion-dev"
+val appVersionCode = run {
+    val parts = tagVersion.split(".").mapNotNull { it.toIntOrNull() }
+    val major = parts.getOrElse(0) { 1 }
+    val minor = parts.getOrElse(1) { 0 }
+    val patch = parts.getOrElse(2) { 0 }
+    major * 10000 + minor * 100 + patch
+}
+
 // The project keeps the original flat layout (src/, res/, AndroidManifest.xml)
 // so file history stays readable; Gradle is just pointed at those folders.
 val keystorePropsFile = rootProject.file("keystore.properties")
@@ -22,8 +48,8 @@ android {
         applicationId = "com.themusicplayer.app"
         minSdk = 23
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
     }
 
     sourceSets {
@@ -55,6 +81,10 @@ android {
                 signingConfigs.getByName("debug")
             }
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     compileOptions {

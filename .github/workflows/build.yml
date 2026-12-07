@@ -22,6 +22,8 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK
         uses: actions/setup-java@v5
@@ -110,11 +112,13 @@ jobs:
               throw 'Refusing to publish a debug-signed release. Configure the signing secrets.'
           }
           $tag = $env:GITHUB_REF_NAME
+          $versionName = $tag.TrimStart('v')
           $hash = (Get-FileHash TheMusicPlayer.apk -Algorithm SHA256).Hash
           $size = (Get-Item TheMusicPlayer.apk).Length
           $notes = @"
           Automated build of ``$tag`` from $env:GITHUB_SHA.
 
+          - Version: ``$versionName``
           - APK: ``TheMusicPlayer.apk`` ($size bytes)
           - SHA-256: ``$hash``
           - Signed with the project release key (CN=The Music Player).
