@@ -13,11 +13,9 @@ import android.graphics.Bitmap;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
-import android.media.MediaDescription;
 import android.media.audiofx.BassBoost;
 import android.media.audiofx.Equalizer;
 import android.media.audiofx.LoudnessEnhancer;
-import android.media.browse.MediaBrowser;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Build;
@@ -27,9 +25,12 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
-import android.service.media.MediaBrowserService;
+import android.support.v4.media.MediaBrowserCompat;
+import android.support.v4.media.MediaDescriptionCompat;
+import android.support.v4.media.session.MediaSessionCompat;
 import android.util.LruCache;
 
+import androidx.media.MediaBrowserServiceCompat;
 import androidx.media3.common.C;
 import androidx.media3.common.ForwardingPlayer;
 import androidx.media3.common.MediaItem;
@@ -61,7 +62,7 @@ import java.util.Random;
 import java.util.Set;
 
 /** Playback engine: queue, crossfade, ReplayGain, equalizer, sleep timer, widget and media session. */
-public class MusicService extends MediaBrowserService {
+public class MusicService extends MediaBrowserServiceCompat {
 
     public static final String ACTION_PLAY = "com.themusicplayer.app.PLAY";
     public static final String ACTION_TOGGLE = "com.themusicplayer.app.TOGGLE";
@@ -388,7 +389,9 @@ public class MusicService extends MediaBrowserService {
                         PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                 .build();
         // Exposes the same session to Android Auto's media browser.
-        setSessionToken(session.getPlatformToken());
+        try {
+            setSessionToken(MediaSessionCompat.Token.fromToken(session.getPlatformToken()));
+        } catch (Exception ignored) {}
 
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "themusicplayer:playback");
@@ -618,13 +621,24 @@ public class MusicService extends MediaBrowserService {
         return new BrowserRoot(ROOT_ID, null);
     }
 
-    @Override public void onLoadChildren(String parentId, Result<List<MediaBrowser.MediaItem>> result) {
+    @Override public void onSearch(String query, Bundle extras,
+                                   Result<List<MediaBrowserCompat.MediaItem>> result) {
+        List<MediaBrowserCompat.MediaItem> out;
+        try {
+            out = songItems(searchSongs(query));
+        } catch (Exception e) {
+            out = Collections.emptyList();
+        }
+        result.sendResult(out);
+    }
+
+    @Override public void onLoadChildren(String parentId, Result<List<MediaBrowserCompat.MediaItem>> result) {
         onLoadChildren(parentId, result, null);
     }
 
-    @Override public void onLoadChildren(String parentId, Result<List<MediaBrowser.MediaItem>> result,
+    @Override public void onLoadChildren(String parentId, Result<List<MediaBrowserCompat.MediaItem>> result,
                                          Bundle options) {
-        List<MediaBrowser.MediaItem> items;
+        List<MediaBrowserCompat.MediaItem> items;
         try {
             items = browseChildren(parentId);
         } catch (Exception e) {
@@ -633,7 +647,7 @@ public class MusicService extends MediaBrowserService {
         result.sendResult(page(items, options));
     }
 
-    private List<MediaBrowser.MediaItem> browseChildren(String parentId) {
+    private List<MediaBrowserCompat.MediaItem> browseChildren(String parentId) {
         if (parentId == null) return Collections.emptyList();
         if (ROOT_ID.equals(parentId)) return rootItems();
         if (SONGS_ID.equals(parentId)) return songItems(autoSongs());
@@ -654,8 +668,8 @@ public class MusicService extends MediaBrowserService {
         return Collections.emptyList();
     }
 
-    private List<MediaBrowser.MediaItem> rootItems() {
-        List<MediaBrowser.MediaItem> out = new ArrayList<>();
+    private List<MediaBrowserCompat.MediaItem> rootItems() {
+        List<MediaBrowserCompat.MediaItem> out = new ArrayList<>();
         List<Song> songs = autoSongs();
         Bitmap songsIcon = songs.isEmpty() ? null : iconFor("root/songs", songs.get(0));
         out.add(browseItem(SONGS_ID, "Songs", songs.size() + " tracks", songsIcon));
@@ -668,8 +682,8 @@ public class MusicService extends MediaBrowserService {
         return out;
     }
 
-    private List<MediaBrowser.MediaItem> albumItems() {
-        List<MediaBrowser.MediaItem> out = new ArrayList<>();
+    private List<MediaBrowserCompat.MediaItem> albumItems() {
+        List<MediaBrowserCompat.MediaItem> out = new ArrayList<>();
         for (Song s : Library.groupByAlbum(autoSongs())) {
             String key = Library.albumKey(s);
             String title = s.album == null || s.album.isEmpty() ? "Unknown album" : s.album;
@@ -679,8 +693,8 @@ public class MusicService extends MediaBrowserService {
         return out;
     }
 
-    private List<MediaBrowser.MediaItem> artistItems() {
-        List<MediaBrowser.MediaItem> out = new ArrayList<>();
+    private List<MediaBrowserCompat.MediaItem> artistItems() {
+        List<MediaBrowserCompat.MediaItem> out = new ArrayList<>();
         for (Song s : Library.groupByArtist(autoSongs())) {
             String key = Library.artistKey(s);
             String title = s.artist == null || s.artist.isEmpty() ? "<unknown>" : s.artist;
@@ -690,8 +704,8 @@ public class MusicService extends MediaBrowserService {
         return out;
     }
 
-    private List<MediaBrowser.MediaItem> playlistItems() {
-        List<MediaBrowser.MediaItem> out = new ArrayList<>();
+    private List<MediaBrowserCompat.MediaItem> playlistItems() {
+        List<MediaBrowserCompat.MediaItem> out = new ArrayList<>();
         for (String name : new Playlists(this).names()) {
             List<Song> songs = playlistSongs(name);
             out.add(browseItem(PLAYLIST_PREFIX + name, name, songs.size() + " tracks",
@@ -700,27 +714,27 @@ public class MusicService extends MediaBrowserService {
         return out;
     }
 
-    private List<MediaBrowser.MediaItem> songItems(List<Song> songs) {
-        List<MediaBrowser.MediaItem> out = new ArrayList<>(songs.size());
+    private List<MediaBrowserCompat.MediaItem> songItems(List<Song> songs) {
+        List<MediaBrowserCompat.MediaItem> out = new ArrayList<>(songs.size());
         for (Song s : songs) out.add(songItem(s));
         return out;
     }
 
-    private MediaBrowser.MediaItem songItem(Song s) {
-        MediaDescription.Builder d = new MediaDescription.Builder()
+    private MediaBrowserCompat.MediaItem songItem(Song s) {
+        MediaDescriptionCompat.Builder d = new MediaDescriptionCompat.Builder()
                 .setMediaId(s.path == null ? "" : s.path)
                 .setTitle(text(s.title == null || s.title.isEmpty() ? s.fileName : s.title))
                 .setSubtitle(text(s.artist == null || s.artist.isEmpty() ? "<unknown>" : s.artist));
         Bitmap icon = iconFor(s.path, s);
         if (icon != null) d.setIconBitmap(icon);
-        return new MediaBrowser.MediaItem(d.build(), MediaBrowser.MediaItem.FLAG_PLAYABLE);
+        return new MediaBrowserCompat.MediaItem(d.build(), MediaBrowserCompat.MediaItem.FLAG_PLAYABLE);
     }
 
-    private MediaBrowser.MediaItem browseItem(String id, String title, String subtitle, Bitmap icon) {
-        MediaDescription.Builder d = new MediaDescription.Builder()
+    private MediaBrowserCompat.MediaItem browseItem(String id, String title, String subtitle, Bitmap icon) {
+        MediaDescriptionCompat.Builder d = new MediaDescriptionCompat.Builder()
                 .setMediaId(id).setTitle(title).setSubtitle(subtitle);
         if (icon != null) d.setIconBitmap(icon);
-        return new MediaBrowser.MediaItem(d.build(), MediaBrowser.MediaItem.FLAG_BROWSABLE);
+        return new MediaBrowserCompat.MediaItem(d.build(), MediaBrowserCompat.MediaItem.FLAG_BROWSABLE);
     }
 
     private Song albumRepresentative(String key) {
@@ -782,6 +796,21 @@ public class MusicService extends MediaBrowserService {
         return null;
     }
 
+    /** Shared by the browser's onSearch and the controller's playFromSearch. */
+    private List<Song> searchSongs(String query) {
+        if (query == null || query.trim().isEmpty()) return Collections.emptyList();
+        List<Song> matches = Library.filter(autoSongs(), query);
+        if (matches.size() < 2) return matches;
+        // Title matches first, then artist/album/filename matches.
+        String q = query.trim().toLowerCase(java.util.Locale.ROOT);
+        List<Song> ranked = new ArrayList<>(matches.size());
+        for (Song s : matches) {
+            if (s.title != null && s.title.toLowerCase(java.util.Locale.ROOT).startsWith(q)) ranked.add(s);
+        }
+        for (Song s : matches) if (!ranked.contains(s)) ranked.add(s);
+        return ranked;
+    }
+
     private static int indexOfPath(List<Song> songs, String path) {
         if (path == null) return -1;
         for (int i = 0; i < songs.size(); i++) {
@@ -808,10 +837,10 @@ public class MusicService extends MediaBrowserService {
         return icon;
     }
 
-    private static List<MediaBrowser.MediaItem> page(List<MediaBrowser.MediaItem> items, Bundle options) {
+    private static List<MediaBrowserCompat.MediaItem> page(List<MediaBrowserCompat.MediaItem> items, Bundle options) {
         if (options == null) return items;
-        int page = options.getInt(MediaBrowser.EXTRA_PAGE, -1);
-        int size = options.getInt(MediaBrowser.EXTRA_PAGE_SIZE, -1);
+        int page = options.getInt(MediaBrowserCompat.EXTRA_PAGE, -1);
+        int size = options.getInt(MediaBrowserCompat.EXTRA_PAGE_SIZE, -1);
         if (page < 0 || size <= 0) return items;
         int from = page * size;
         if (from >= items.size()) return Collections.emptyList();
@@ -845,7 +874,25 @@ public class MusicService extends MediaBrowserService {
         @Override public ListenableFuture<MediaSession.MediaItemsWithStartPosition> onSetMediaItems(
                 MediaSession session, MediaSession.ControllerInfo controller,
                 List<MediaItem> mediaItems, int startIndex, long startPositionMs) {
+            String searchQuery = null;
+            for (MediaItem item : mediaItems) {
+                if (item.requestMetadata != null && item.requestMetadata.searchQuery != null) {
+                    searchQuery = item.requestMetadata.searchQuery;
+                    break;
+                }
+            }
             List<Song> songs = resolveSongs(mediaItems);
+            if (songs.isEmpty() && searchQuery != null && !searchQuery.trim().isEmpty()) {
+                List<Song> matches = searchSongs(searchQuery);
+                if (!matches.isEmpty()) {
+                    // Voice "play X": start the best match and keep the library queue.
+                    Song picked = matches.get(0);
+                    List<Song> all = autoSongs();
+                    int found = indexOfPath(all, picked.path);
+                    songs = found >= 0 ? new ArrayList<>(all) : Collections.singletonList(picked);
+                    startIndex = found >= 0 ? found : 0;
+                }
+            }
             if (songs.isEmpty()) {
                 return MediaSession.Callback.super.onSetMediaItems(
                         session, controller, mediaItems, startIndex, startPositionMs);

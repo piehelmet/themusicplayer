@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.2** (latest) — **Android Auto** support: the car can browse Songs, Albums, Artists and Playlists and start playback through the app's own queue; the same Media3 session also drives Bluetooth, lock-screen and Wear media controls
+- **v6.3** (latest) — **voice search in Android Auto**: Assistant queries are matched locally against title, artist, album and filename; “play X” starts the best match and keeps the library queue. No microphone or internet permission is added — the car does the speech recognition
+- **v6.2** — **Android Auto** support: the car can browse Songs, Albums, Artists and Playlists and start playback through the app's own queue; the same Media3 session also drives Bluetooth, lock-screen and Wear media controls
 - **v6.1** — transport and metadata now run on **Media3 `MediaSession`**: the system media card and lock screen show live position, title, artist and cover art, while play/pause/next/previous still go through the app's own queue and shuffle logic
 - **v6.0** — playback moved to **AndroidX Media3 / ExoPlayer** and the build to **Gradle + AGP**; same offline app, wider codec support, `minSdk` is now 23
 - **v5.17** — GitHub Actions builds every push and publishes a release with the signed APK on each `v*` tag
@@ -73,6 +74,7 @@ onward are signed with the project release key; earlier APKs were debug-signed. 
 - **Media3 / ExoPlayer** engine: the queue, crossfade, ReplayGain, speed and effects all run on ExoPlayer, with a small PCM processor providing stereo balance
 - **Media3 `MediaSession`** transport: the system media card, lock screen and Bluetooth controls get live position plus title/artist/artwork, and their commands are routed back through the app's queue, shuffle and crossfade logic
 - **Android Auto / media browsing**: `MusicService` is also a `MediaBrowserService`; Auto (and other media browsers) can browse Songs, Albums, Artists and Playlists with artwork, then start playback that continues through the app's queue. A `playFromMediaId` request opens the full library at the chosen track
+- **Voice search**: Auto's spoken query is matched locally against title, artist, album and filename. “Play Ivory” starts the best match (title matches rank first) and continues through the library; the app adds no microphone or internet permission
 - Queue with shuffle, repeat off/all/one, play-next, add-to-queue, remove and reorder (drag or menu)
 - **Crossfade** between tracks with adjustable 2–15 s fade length
 - **ReplayGain** volume normalization (track/album tags, with fallback), now peak-aware:
