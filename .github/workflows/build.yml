@@ -40,8 +40,8 @@ jobs:
                         Select-Object -First 1
           if (-not $sdkmanager) { throw "sdkmanager.bat not found under $sdk" }
           $ProgressPreference = 'SilentlyContinue'
-          1..50 | ForEach-Object { 'y' } | & $sdkmanager.FullName --sdk_root $sdk --licenses 2>&1 | Out-Null
-          & $sdkmanager.FullName --sdk_root $sdk 'platforms;android-35' 'build-tools;35.0.0'
+          1..50 | ForEach-Object { 'y' } | & $sdkmanager.FullName --licenses 2>&1 | Out-Null
+          & $sdkmanager.FullName 'platforms;android-35' 'build-tools;35.0.0'
           if ($LASTEXITCODE) { throw 'sdkmanager failed to install platform/build-tools' }
           Get-ChildItem (Join-Path $sdk 'build-tools') -Directory | Select-Object -ExpandProperty Name
 

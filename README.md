@@ -17,8 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 21 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v5.17** (latest) — GitHub Actions builds every push and publishes a release with the signed APK on each `v*` tag
-- **v5.16** — releases are now signed with a dedicated 4096-bit release key instead of the debug key
+- **v5.17** (unreleased) — GitHub Actions builds every push and publishes a release with the signed APK on each `v*` tag
+- **v5.16** (latest) — releases are now signed with a dedicated 4096-bit release key instead of the debug key
 - **v5.15** — **Tron: Legacy** adds a third Grid variant that blends cyan and orange with a subtle CRT scanline/refresh overlay, dual-colour meters and an orange active row
 - **v5.14** — Tron and Tron: Clu use the bundled **Orbitron** face, and the JDK crest now recolours to each theme's ink and accent instead of sitting on a fixed black tile
 - **v5.13** — the header now uses the **JDK crest logo** instead of the app-name text, and the Tron themes drop monospace for the standard app typeface
