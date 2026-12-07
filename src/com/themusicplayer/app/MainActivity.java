@@ -2003,6 +2003,9 @@ public class MainActivity extends Activity {
         m.add("Manage playlists");
         m.add("Select songs");
         m.add("Sleep timer");
+        m.add("A–B repeat");
+        m.add("Save bookmark");
+        m.add("Clear bookmark");
         m.add("Playback speed");
         m.add("Sound");
         m.add("Volume");
@@ -2045,6 +2048,19 @@ public class MainActivity extends Activity {
                 case "Manage playlists": managePlaylists(); break;
                 case "Select songs": enterSelection(null); break;
                 case "Sleep timer": askSleepTimer(); break;
+                case "A–B repeat": askABRepeat(); break;
+                case "Save bookmark":
+                    if (service != null) {
+                        service.saveBookmark();
+                        toast("Bookmark saved at " + Library.duration(service.position()));
+                    }
+                    break;
+                case "Clear bookmark":
+                    if (service != null) {
+                        service.clearBookmark();
+                        toast("Bookmark cleared");
+                    }
+                    break;
                 case "Playback speed": askSpeed(); break;
                 case "Sound": showSound(); break;
                 case "Volume": askVolume(); break;
@@ -2147,6 +2163,32 @@ public class MainActivity extends Activity {
                                     toast("Copied");
                                 }
                             }).show();
+                }).show();
+    }
+
+    private void askABRepeat() {
+        if (service == null) { toast("Playback unavailable"); return; }
+        boolean canClear = service.abActive() || service.abStartMs() >= 0;
+        String title = service.abActive()
+                ? "A–B: " + Library.duration(service.abStartMs())
+                        + " – " + Library.duration(service.abEndMs())
+                : "A–B repeat";
+        new AlertDialog.Builder(this).setTitle(title)
+                .setItems(new String[]{"Set A here", "Set B here and loop",
+                        canClear ? "Clear A–B" : "Close"}, (d, w) -> {
+                    if (w == 0) {
+                        service.setABStart();
+                        toast("A at " + Library.duration(service.abStartMs()));
+                    } else if (w == 1) {
+                        service.setABEndAndLoop();
+                        toast(service.abActive()
+                                ? "Looping " + Library.duration(service.abStartMs())
+                                        + " – " + Library.duration(service.abEndMs())
+                                : "Set A earlier in the track first");
+                    } else {
+                        service.clearAB();
+                        if (canClear) toast("A–B cleared");
+                    }
                 }).show();
     }
 
@@ -2366,10 +2408,8 @@ public class MainActivity extends Activity {
 
     private void showSound() {
         if (service == null) { toast("Sound settings unavailable"); return; }
-        final android.media.audiofx.Equalizer eq = service.equalizer();
         boolean bassOk = service.bassBoostAvailable();
         boolean loudOk = service.loudnessAvailable();
-        if (eq == null && !bassOk && !loudOk) { toast("Audio effects unavailable on this device"); return; }
 
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalFadingEdgeEnabled(true);
@@ -2381,80 +2421,186 @@ public class MainActivity extends Activity {
         outer.setBackground(Glass.panel(26));
         outer.setPadding(dp(20), dp(18), dp(20), dp(18));
         LinearLayout box = row(LinearLayout.VERTICAL);
-        box.addView(section("SOUND"));
+        box.addView(section("EQUALIZER"));
 
-        if (eq != null) {
-            final short bands = eq.getNumberOfBands();
-            final short min = eq.getBandLevelRange()[0], max = eq.getBandLevelRange()[1];
-            final List<SeekBar> bandBars = new ArrayList<>();
-            final List<TextView> bandValues = new ArrayList<>();
+        LinearLayout enableRow = row(LinearLayout.HORIZONTAL);
+        enableRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView enableLabel = label("Enable 10-band equalizer", 14, Theme.textPrimary());
+        enableLabel.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        CheckBox enable = new CheckBox(this);
+        enable.setButtonTintList(ColorStateList.valueOf(currentAccent));
+        enable.setChecked(service.eqEnabled());
+        enable.setOnCheckedChangeListener((b, on) -> service.setEqEnabled(on));
+        enableRow.addView(enableLabel);
+        enableRow.addView(enable);
+        box.addView(enableRow);
 
-            LinearLayout enableRow = row(LinearLayout.HORIZONTAL);
-            enableRow.setGravity(Gravity.CENTER_VERTICAL);
-            TextView enableLabel = label("Enable equalizer", 14, Theme.textPrimary());
-            enableLabel.setLayoutParams(new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            CheckBox enable = new CheckBox(this);
-            enable.setButtonTintList(ColorStateList.valueOf(currentAccent));
-            enable.setChecked(eq.getEnabled());
-            enable.setOnCheckedChangeListener((b, on) -> service.setEqualizerEnabled(on));
-            enableRow.addView(enableLabel);
-            enableRow.addView(enable);
-            box.addView(enableRow);
+        final String[] presetNames = {"Flat", "Rock", "Pop", "Jazz", "Classical", "Bass", "Treble", "Vocal", "Dance"};
+        final float[][] presetGains = {
+                {0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+                {5, 4, 3, 1, -1, -1, 1, 2, 3, 4},
+                {-1, 0, 2, 4, 4, 2, 0, -1, -1, -1},
+                {3, 2, 1, 2, -1, -1, 0, 1, 2, 3},
+                {4, 3, 2, 0, -1, -1, 0, 2, 3, 4},
+                {6, 5, 4, 2, 0, 0, 0, 0, 0, 0},
+                {0, 0, 0, 0, 0, 0, 2, 4, 5, 6},
+                {-2, -1, 0, 2, 4, 4, 3, 1, 0, -1},
+                {4, 3, 1, 0, 0, -1, 1, 3, 4, 4}
+        };
+        final List<SeekBar> bandBars = new ArrayList<>();
+        final List<TextView> bandValues = new ArrayList<>();
 
-            box.addView(soundSection("PRESETS"));
-            final List<TextView> presetChips = new ArrayList<>();
-            HorizontalScrollView presetsScroll = new HorizontalScrollView(this);
-            presetsScroll.setHorizontalScrollBarEnabled(false);
-            LinearLayout presets = row(LinearLayout.HORIZONTAL);
-            short activePreset = eq.getCurrentPreset();
-            for (short i = 0; i < eq.getNumberOfPresets(); i++) {
-                final short preset = i;
-                TextView c = chip(eq.getPresetName(i), i == activePreset, v -> {
-                    service.setPreset(preset);
-                    for (TextView other : presetChips) setChipSelected(other, other == v);
-                    for (int b = 0; b < bandBars.size(); b++) {
-                        short level = eq.getBandLevel((short) b);
-                        bandBars.get(b).setProgress(level - min);
-                        bandValues.get(b).setText(String.format(java.util.Locale.US,
-                                "%.1f dB", level / 100f));
-                    }
-                });
-                presetChips.add(c);
-                presets.addView(c);
-            }
-            presetsScroll.addView(presets);
-            box.addView(presetsScroll);
-
-            box.addView(soundSection("BANDS"));
-            for (short i = 0; i < bands; i++) {
-                final short band = i;
-                LinearLayout meta = row(LinearLayout.HORIZONTAL);
-                TextView freq = label(eq.getBandFreqRange(i)[0] / 1000 + "–"
-                        + eq.getBandFreqRange(i)[1] / 1000 + " Hz", 12, Theme.sub());
-                freq.setLayoutParams(new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                TextView value = label(String.format(java.util.Locale.US, "%.1f dB",
-                        eq.getBandLevel(i) / 100f), 11, Theme.section());
-                meta.addView(freq);
-                meta.addView(value);
-                box.addView(meta);
-                SeekBar sb = soundSlider(max - min, eq.getBandLevel(i) - min);
-                sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                    public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
-                        if (!fromUser) return;
-                        service.setBand(band, (short) (p + min));
-                        for (TextView preset : presetChips) setChipSelected(preset, false);
-                        value.setText(String.format(java.util.Locale.US, "%.1f dB", (p + min) / 100f));
-                    }
-                    public void onStartTrackingTouch(SeekBar s) {}
-                    public void onStopTrackingTouch(SeekBar s) {}
-                });
-                box.addView(sb);
-                bandBars.add(sb);
-                bandValues.add(value);
-            }
+        box.addView(soundSection("PRESETS"));
+        final List<TextView> presetChips = new ArrayList<>();
+        HorizontalScrollView presetsScroll = new HorizontalScrollView(this);
+        presetsScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout presets = row(LinearLayout.HORIZONTAL);
+        for (int p = 0; p < presetNames.length; p++) {
+            final float[] gains = presetGains[p];
+            TextView c = chip(presetNames[p], false, v -> {
+                service.setEqGains(gains);
+                for (TextView other : presetChips) setChipSelected(other, other == v);
+                for (int b = 0; b < bandBars.size(); b++) {
+                    bandBars.get(b).setProgress(Math.round(gains[b] * 10) + 120);
+                    bandValues.get(b).setText(String.format(java.util.Locale.US, "%.1f dB", gains[b]));
+                }
+            });
+            presetChips.add(c);
+            presets.addView(c);
         }
+        presetsScroll.addView(presets);
+        box.addView(presetsScroll);
+
+        box.addView(soundSection("BANDS"));
+        float[] currentGains = service.eqGains();
+        for (int i = 0; i < EqProcessor.FREQS.length; i++) {
+            final int band = i;
+            LinearLayout meta = row(LinearLayout.HORIZONTAL);
+            TextView freq = label(EqProcessor.FREQS[i] >= 1000
+                            ? String.format(java.util.Locale.US, "%.0f kHz", EqProcessor.FREQS[i] / 1000f)
+                            : String.format(java.util.Locale.US, "%.0f Hz", EqProcessor.FREQS[i]),
+                    12, Theme.sub());
+            freq.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView value = label(String.format(java.util.Locale.US, "%.1f dB", currentGains[i]),
+                    11, Theme.section());
+            meta.addView(freq);
+            meta.addView(value);
+            box.addView(meta);
+            SeekBar sb = soundSlider(240, Math.round(currentGains[i] * 10) + 120);
+            sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                    if (!fromUser) return;
+                    float db = (p - 120) / 10f;
+                    service.setEqBand(band, db);
+                    for (TextView preset : presetChips) setChipSelected(preset, false);
+                    value.setText(String.format(java.util.Locale.US, "%.1f dB", db));
+                }
+                public void onStartTrackingTouch(SeekBar s) {}
+                public void onStopTrackingTouch(SeekBar s) {}
+            });
+            box.addView(sb);
+            bandBars.add(sb);
+            bandValues.add(value);
+        }
+
+        box.addView(soundSection("PREAMP & LIMITER"));
+        LinearLayout preampMeta = row(LinearLayout.HORIZONTAL);
+        TextView preampName = label("Preamp", 12, Theme.textPrimary());
+        preampName.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView preampValue = label(String.format(java.util.Locale.US, "%+.1f dB", service.preampDb()),
+                11, Theme.section());
+        preampMeta.addView(preampName);
+        preampMeta.addView(preampValue);
+        box.addView(preampMeta);
+        SeekBar preamp = soundSlider(240, Math.round(service.preampDb() * 10) + 120);
+        preamp.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                if (!fromUser) return;
+                float db = (p - 120) / 10f;
+                service.setPreamp(db);
+                preampValue.setText(String.format(java.util.Locale.US, "%+.1f dB", db));
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        box.addView(preamp);
+
+        LinearLayout limiterRow = row(LinearLayout.HORIZONTAL);
+        limiterRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView limiterLabel = label("Soft limiter", 14, Theme.textPrimary());
+        limiterLabel.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        CheckBox limiter = new CheckBox(this);
+        limiter.setButtonTintList(ColorStateList.valueOf(currentAccent));
+        limiter.setChecked(service.limiter());
+        limiter.setOnCheckedChangeListener((b, on) -> service.setLimiter(on));
+        limiterRow.addView(limiterLabel);
+        limiterRow.addView(limiter);
+        box.addView(limiterRow);
+
+        box.addView(soundSection("CHANNELS"));
+        LinearLayout crossMeta = row(LinearLayout.HORIZONTAL);
+        TextView crossName = label("Headphone crossfeed", 12, Theme.textPrimary());
+        crossName.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView crossValue = label(Math.round(service.crossfeed() * 100) + "%", 11, Theme.section());
+        crossMeta.addView(crossName);
+        crossMeta.addView(crossValue);
+        box.addView(crossMeta);
+        SeekBar cross = soundSlider(30, Math.round(service.crossfeed() * 100));
+        cross.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                if (!fromUser) return;
+                service.setCrossfeed(p / 100f);
+                crossValue.setText(p + "%");
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        box.addView(cross);
+
+        LinearLayout monoRow = row(LinearLayout.HORIZONTAL);
+        monoRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView monoLabel = label("Mono downmix", 14, Theme.textPrimary());
+        monoLabel.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        CheckBox mono = new CheckBox(this);
+        mono.setButtonTintList(ColorStateList.valueOf(currentAccent));
+        mono.setChecked(service.mono());
+        mono.setOnCheckedChangeListener((b, on) -> service.setMono(on));
+        monoRow.addView(monoLabel);
+        monoRow.addView(mono);
+        box.addView(monoRow);
+
+        LinearLayout swapRow = row(LinearLayout.HORIZONTAL);
+        swapRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView swapLabel = label("Swap left / right", 14, Theme.textPrimary());
+        swapLabel.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        CheckBox swap = new CheckBox(this);
+        swap.setButtonTintList(ColorStateList.valueOf(currentAccent));
+        swap.setChecked(service.channelSwap());
+        swap.setOnCheckedChangeListener((b, on) -> service.setChannelSwap(on));
+        swapRow.addView(swapLabel);
+        swapRow.addView(swap);
+        box.addView(swapRow);
+
+        box.addView(soundSection("PLAYBACK"));
+        LinearLayout silenceRow = row(LinearLayout.HORIZONTAL);
+        silenceRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView silenceLabel = label("Skip silence", 14, Theme.textPrimary());
+        silenceLabel.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        CheckBox silence = new CheckBox(this);
+        silence.setButtonTintList(ColorStateList.valueOf(currentAccent));
+        silence.setChecked(service.skipSilence());
+        silence.setOnCheckedChangeListener((b, on) -> service.setSkipSilence(on));
+        silenceRow.addView(silenceLabel);
+        silenceRow.addView(silence);
+        box.addView(silenceRow);
 
         if (bassOk) {
             box.addView(soundSection("BASS BOOST"));
@@ -2503,7 +2649,7 @@ public class MainActivity extends Activity {
             box.addView(sb);
         }
 
-        TextView note = label("ReplayGain boost is applied automatically when a positive, "
+        TextView note = label("ReplayGain/R128 boost is applied automatically when a positive, "
                 + "peak-safe tag is present.", 11, Theme.sub());
         note.setBackground(Glass.panel(14));
         note.setPadding(dp(12), dp(10), dp(12), dp(10));

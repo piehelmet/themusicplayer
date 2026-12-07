@@ -14,7 +14,6 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.audiofx.BassBoost;
-import android.media.audiofx.Equalizer;
 import android.media.audiofx.LoudnessEnhancer;
 import android.net.Uri;
 import android.os.Binder;
@@ -54,6 +53,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -93,6 +93,8 @@ public class MusicService extends MediaBrowserServiceCompat {
     private BalanceProcessor mixer;
     private BalanceProcessor incomingMixer;
     private MediaSession session;
+    private EqProcessor eqProcessor;
+    private EqProcessor incomingEq;
     private AudioFx fx;
     private AudioFx incomingFx;
     private SharedPreferences prefs;
@@ -116,6 +118,17 @@ public class MusicService extends MediaBrowserServiceCompat {
     private float speed = 1f;
     private float volume = 1f;
     private float balance = 0.5f;       // 0 = left, 0.5 = centre, 1 = right
+    private float crossfeed = 0f;       // 0..0.3
+    private boolean mono = false;
+    private boolean channelSwap = false;
+    private final float[] eqGains = new float[EqProcessor.FREQS.length];
+    private boolean eqCustomEnabled = false;
+    private float preampDb = 0f;
+    private boolean limiterOn = false;
+    private boolean skipSilence = false;
+    private int abStartMs = -1;
+    private int abEndMs = -1;
+    private final Map<String, Integer> bookmarks = new HashMap<>();
     private boolean crossfadeOn = true;
     private boolean replayGainOn = true;
     private int fadeMs = 5000;
@@ -133,9 +146,6 @@ public class MusicService extends MediaBrowserServiceCompat {
     private int accent = 0xFF5B8CFF;
     private Lyrics lyrics = new Lyrics();
 
-    private short[] eqBands;
-    private short eqPreset = -1;
-    private boolean eqEnabled = false;
     private int bassStrength = 0;      // 0..1000, 0 = off
     private int loudnessMb = 0;        // 0..1200 millibels, 0 = off
     private boolean replayGainAlbum = false;
@@ -211,6 +221,7 @@ public class MusicService extends MediaBrowserServiceCompat {
                     applyVolume();
                 }
             }
+            if (abActive() && prepared && position() >= abEndMs) seek(abStartMs);
             broadcast();
             // State is broadcast every 500 ms instead of every tick; explicit user
             // actions still broadcast immediately. Widget work only happens if one exists.
@@ -303,16 +314,12 @@ public class MusicService extends MediaBrowserServiceCompat {
         @Override public void prepare() {}
     }
 
-    /** Effects bound to one MediaPlayer session. Crossfade keeps one set per player. */
+    /** Effects bound to one playback session. Crossfade keeps one set per player. */
     private static final class AudioFx {
-        final Equalizer eq;
         final BassBoost bass;
         final LoudnessEnhancer loud;
 
         AudioFx(int session) {
-            Equalizer e = null;
-            try { e = new Equalizer(0, session); } catch (Exception ignored) {}
-            eq = e;
             BassBoost b = null;
             try { b = new BassBoost(0, session); } catch (Exception ignored) {}
             bass = b;
@@ -321,17 +328,7 @@ public class MusicService extends MediaBrowserServiceCompat {
             loud = l;
         }
 
-        void apply(short[] bands, short preset, boolean eqOn, int bassValue, int boostMb) {
-            if (eq != null) {
-                try {
-                    if (bands != null && bands.length == eq.getNumberOfBands()) {
-                        for (short i = 0; i < bands.length; i++) eq.setBandLevel(i, bands[i]);
-                    } else if (preset >= 0 && preset < eq.getNumberOfPresets()) {
-                        eq.usePreset(preset);
-                    }
-                    eq.setEnabled(eqOn);
-                } catch (Exception ignored) {}
-            }
+        void apply(int bassValue, int boostMb) {
             if (bass != null) {
                 try {
                     int strength = Math.max(0, Math.min(1000, bassValue));
@@ -349,7 +346,6 @@ public class MusicService extends MediaBrowserServiceCompat {
         }
 
         void release() {
-            if (eq != null) { try { eq.release(); } catch (Exception ignored) {} }
             if (bass != null) { try { bass.release(); } catch (Exception ignored) {} }
             if (loud != null) { try { loud.release(); } catch (Exception ignored) {} }
         }
@@ -368,17 +364,30 @@ public class MusicService extends MediaBrowserServiceCompat {
         bassStrength = prefs.getInt("bass_strength", 0);
         loudnessMb = prefs.getInt("loudness_mb", 0);
         replayGainAlbum = prefs.getBoolean("rg_album", false);
-        eqEnabled = prefs.getBoolean("eq_enabled", false);
-        eqPreset = (short) prefs.getInt("eq_preset", -1);
-        String rawBands = prefs.getString("eq_bands", "");
-        if (rawBands != null && !rawBands.isEmpty()) {
+        eqCustomEnabled = prefs.getBoolean("eq_enabled", false);
+        preampDb = prefs.getFloat("preamp_db", 0f);
+        limiterOn = prefs.getBoolean("limiter", false);
+        crossfeed = prefs.getFloat("crossfeed", 0f);
+        mono = prefs.getBoolean("mono", false);
+        channelSwap = prefs.getBoolean("swap", false);
+        skipSilence = prefs.getBoolean("skip_silence", false);
+        String rawEq = prefs.getString("eq_gains", "");
+        if (rawEq != null && !rawEq.isEmpty()) {
             try {
-                String[] parts = rawBands.split(",");
-                short[] values = new short[parts.length];
-                for (int i = 0; i < parts.length; i++) values[i] = Short.parseShort(parts[i].trim());
-                eqBands = values;
+                String[] parts = rawEq.split(",");
+                for (int i = 0; i < parts.length && i < eqGains.length; i++) {
+                    eqGains[i] = Float.parseFloat(parts[i].trim());
+                }
             } catch (Exception ignored) {}
         }
+        try {
+            JSONObject saved = new JSONObject(prefs.getString("bookmarks", "{}"));
+            java.util.Iterator<String> keys = saved.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                bookmarks.put(key, saved.optInt(key, 0));
+            }
+        } catch (Exception ignored) {}
 
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         registerAudioWatchers();
@@ -458,15 +467,17 @@ public class MusicService extends MediaBrowserServiceCompat {
 
     /** Creates a Media3 player with a balance processor wired into its audio sink. */
     private ExoPlayer newPlayer(boolean primary) {
+        final EqProcessor eq = new EqProcessor();
+        eq.setSettings(eqCustomEnabled, eqGains, preampDb, limiterOn);
         final BalanceProcessor processor = new BalanceProcessor();
-        processor.setBalance(balance);
+        processor.setChannel(balance, crossfeed, mono, channelSwap);
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(this) {
             @Override
             protected AudioSink buildAudioSink(android.content.Context context,
                                                boolean enableFloatOutput,
                                                boolean enableAudioTrackPlaybackParams) {
                 return new DefaultAudioSink.Builder(context)
-                        .setAudioProcessors(new AudioProcessor[]{processor})
+                        .setAudioProcessors(new AudioProcessor[]{eq, processor})
                         .setEnableFloatOutput(enableFloatOutput)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                         .build();
@@ -479,7 +490,14 @@ public class MusicService extends MediaBrowserServiceCompat {
                 .build(), false);
         p.setHandleAudioBecomingNoisy(false);
         p.setWakeMode(C.WAKE_MODE_LOCAL);
-        if (primary) mixer = processor; else incomingMixer = processor;
+        p.setSkipSilenceEnabled(skipSilence);
+        if (primary) {
+            mixer = processor;
+            eqProcessor = eq;
+        } else {
+            incomingMixer = processor;
+            incomingEq = eq;
+        }
         armPlayer(p);
         return p;
     }
@@ -596,6 +614,13 @@ public class MusicService extends MediaBrowserServiceCompat {
         Song incomingSong = incomingSong();
         incomingFx = createFx(incoming);
         applyFx(incomingFx, incomingSong);
+        if (incomingSong != null) {
+            int saved = bookmarkFor(incomingSong.path);
+            if (saved > 1000 && (incomingSong.durationMs <= 0
+                    || saved < incomingSong.durationMs - 1000)) {
+                try { incoming.seekTo(saved); } catch (Exception ignored) {}
+            }
+        }
         incoming.setVolume(0f);
         try { incoming.play(); } catch (Exception ignored) {}
         applySpeed(incoming);
@@ -1222,6 +1247,14 @@ public class MusicService extends MediaBrowserServiceCompat {
         }
         final boolean shouldAutoPlay = autoPlay;
         Song song = queue.get(index);
+        abStartMs = -1;
+        abEndMs = -1;
+        if (pendingSeekMs == 0 && autoPlay) {
+            int saved = bookmarkFor(song.path);
+            if (saved > 1000 && (song.durationMs <= 0 || saved < song.durationMs - 1000)) {
+                pendingSeekMs = saved;
+            }
+        }
         prepared = false;
         autoPlayOnReady = shouldAutoPlay;
         if (fx != null) { fx.release(); fx = null; }
@@ -1322,9 +1355,15 @@ public class MusicService extends MediaBrowserServiceCompat {
         index = newIndex;
         if (!repeatOne) {
             Song now = queue.get(index);
+            abStartMs = -1;
+            abEndMs = -1;
             history.record(now);
             markShuffleStarted();
             accent = Art.accent(Art.get(this, now));
+            int saved = bookmarkFor(now.path);
+            if (saved > 1000 && (now.durationMs <= 0 || saved < now.durationMs - 1000)) {
+                try { player.seekTo(saved); } catch (Exception ignored) {}
+            }
         }
 
         if (sleepAtTrackEnd) {
@@ -1348,7 +1387,7 @@ public class MusicService extends MediaBrowserServiceCompat {
     }
 
     private void maybeCrossfade() {
-        if (!crossfadeOn || crossfading || !isPlaying() || !prepared
+        if (!crossfadeOn || crossfading || !isPlaying() || !prepared || abActive()
                 || repeat == 2 || sleepAtTrackEnd || sleepFading || queue.size() < 2) return;
         // An incoming player is already being prepared; recreating it every tick would
         // restart preparation and could keep the fade from ever starting.
@@ -1409,7 +1448,9 @@ public class MusicService extends MediaBrowserServiceCompat {
         player = next;
         session.setPlayer(new SessionPlayer(next));
         mixer = incomingMixer;
+        eqProcessor = incomingEq;
         incomingMixer = null;
+        incomingEq = null;
         incoming = null;
         index = incomingIndex;
         Song now = current();
@@ -1439,6 +1480,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         if (incomingFx != null) { incomingFx.release(); incomingFx = null; }
         incoming = null;
         incomingMixer = null;
+        incomingEq = null;
         incomingPrepared = false;
         crossfading = false;
         incomingIndex = -1;
@@ -1758,8 +1800,8 @@ public class MusicService extends MediaBrowserServiceCompat {
         // stream by BalanceProcessor, so update it here alongside the gain.
         float v = clamp(volume * fadeScale * gain(current()));
         try { player.setVolume(v); } catch (Exception ignored) {}
-        if (mixer != null) mixer.setBalance(balance);
-        if (incomingMixer != null) incomingMixer.setBalance(balance);
+        if (mixer != null) mixer.setChannel(balance, crossfeed, mono, channelSwap);
+        if (incomingMixer != null) incomingMixer.setChannel(balance, crossfeed, mono, channelSwap);
         applyFx(fx, current());
         applyFx(incomingFx, incomingSong());
     }
@@ -1778,63 +1820,114 @@ public class MusicService extends MediaBrowserServiceCompat {
         }
     }
 
-    /** Applies saved EQ/effects plus the peak-safe ReplayGain boost for one track. */
+    /** Applies bass/loudness plus the peak-safe ReplayGain boost for one track. */
     private void applyFx(AudioFx target, Song song) {
         if (target == null) return;
         int boost = replayGainOn && song != null
                 ? ReplayGain.boostMilliBel(song.path, replayGainAlbum) : 0;
-        target.apply(eqBands, eqPreset, eqEnabled, bassStrength, loudnessMb + boost);
+        target.apply(bassStrength, loudnessMb + boost);
     }
 
     private void persistEq() {
-        SharedPreferences.Editor e = prefs.edit()
-                .putBoolean("eq_enabled", eqEnabled)
-                .putInt("eq_preset", eqPreset);
-        if (eqBands == null) e.remove("eq_bands");
-        else {
-            StringBuilder sb = new StringBuilder();
-            for (short value : eqBands) {
-                if (sb.length() > 0) sb.append(',');
-                sb.append(value);
-            }
-            e.putString("eq_bands", sb.toString());
+        StringBuilder sb = new StringBuilder();
+        for (float gain : eqGains) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(gain);
         }
-        e.apply();
+        prefs.edit()
+                .putBoolean("eq_enabled", eqCustomEnabled)
+                .putString("eq_gains", sb.toString())
+                .putFloat("preamp_db", preampDb)
+                .putBoolean("limiter", limiterOn)
+                .apply();
     }
 
-    public Equalizer equalizer() { return fx == null ? null : fx.eq; }
+    private void applyEq() {
+        if (eqProcessor != null)
+            eqProcessor.setSettings(eqCustomEnabled, eqGains, preampDb, limiterOn);
+        if (incomingEq != null)
+            incomingEq.setSettings(eqCustomEnabled, eqGains, preampDb, limiterOn);
+    }
+
     public boolean bassBoostAvailable() { return fx != null && fx.bass != null; }
     public boolean loudnessAvailable() { return fx != null && fx.loud != null; }
     public int bassStrength() { return bassStrength; }
     public int loudnessBoost() { return loudnessMb; }
 
-    public void setEqualizerEnabled(boolean on) {
-        eqEnabled = on;
+    public boolean eqEnabled() { return eqCustomEnabled; }
+    public float[] eqGains() { return eqGains.clone(); }
+    public float preampDb() { return preampDb; }
+    public boolean limiter() { return limiterOn; }
+    public float crossfeed() { return crossfeed; }
+    public boolean mono() { return mono; }
+    public boolean channelSwap() { return channelSwap; }
+    public boolean skipSilence() { return skipSilence; }
+
+    public void setEqEnabled(boolean on) {
+        eqCustomEnabled = on;
         persistEq();
-        applyFx(fx, current());
-        applyFx(incomingFx, incomingSong());
+        applyEq();
         broadcast();
     }
 
-    public void setBand(short band, short level) {
-        if (eqBands == null && fx != null && fx.eq != null) {
-            try { eqBands = new short[fx.eq.getNumberOfBands()]; } catch (Exception ignored) {}
+    public void setEqBand(int band, float db) {
+        if (band < 0 || band >= eqGains.length) return;
+        eqGains[band] = Math.max(-12f, Math.min(12f, db));
+        persistEq();
+        applyEq();
+        broadcast();
+    }
+
+    public void setEqGains(float[] gains) {
+        if (gains == null) return;
+        for (int i = 0; i < eqGains.length; i++) {
+            eqGains[i] = i < gains.length ? Math.max(-12f, Math.min(12f, gains[i])) : 0f;
         }
-        if (eqBands == null || band < 0 || band >= eqBands.length) return;
-        eqBands[band] = level;
-        eqPreset = -1;
         persistEq();
-        applyFx(fx, current());
-        applyFx(incomingFx, incomingSong());
+        applyEq();
         broadcast();
     }
 
-    public void setPreset(short preset) {
-        eqPreset = preset;
-        eqBands = null;
+    public void setPreamp(float db) {
+        preampDb = Math.max(-12f, Math.min(12f, db));
         persistEq();
-        applyFx(fx, current());
-        applyFx(incomingFx, incomingSong());
+        applyEq();
+        broadcast();
+    }
+
+    public void setLimiter(boolean on) {
+        limiterOn = on;
+        persistEq();
+        applyEq();
+        broadcast();
+    }
+
+    public void setCrossfeed(float value) {
+        crossfeed = Math.max(0f, Math.min(0.3f, value));
+        prefs.edit().putFloat("crossfeed", crossfeed).apply();
+        applyVolume();
+        broadcast();
+    }
+
+    public void setMono(boolean on) {
+        mono = on;
+        prefs.edit().putBoolean("mono", on).apply();
+        applyVolume();
+        broadcast();
+    }
+
+    public void setChannelSwap(boolean on) {
+        channelSwap = on;
+        prefs.edit().putBoolean("swap", on).apply();
+        applyVolume();
+        broadcast();
+    }
+
+    public void setSkipSilence(boolean on) {
+        skipSilence = on;
+        prefs.edit().putBoolean("skip_silence", on).apply();
+        try { if (player != null) player.setSkipSilenceEnabled(on); } catch (Exception ignored) {}
+        try { if (incoming != null) incoming.setSkipSilenceEnabled(on); } catch (Exception ignored) {}
         broadcast();
     }
 
@@ -1852,6 +1945,71 @@ public class MusicService extends MediaBrowserServiceCompat {
         applyFx(fx, current());
         applyFx(incomingFx, incomingSong());
         broadcast();
+    }
+
+    // ------------------------------------------------------- A-B repeat
+
+    public void setABStart() {
+        abStartMs = Math.max(0, position());
+        abEndMs = -1;
+        broadcast();
+    }
+
+    public void setABEndAndLoop() {
+        int p = position();
+        if (abStartMs >= 0 && p > abStartMs + 500) {
+            abEndMs = p;
+            seek(abStartMs);
+        }
+        broadcast();
+    }
+
+    public void clearAB() {
+        abStartMs = -1;
+        abEndMs = -1;
+        broadcast();
+    }
+
+    public boolean abActive() { return abStartMs >= 0 && abEndMs > abStartMs; }
+    public int abStartMs() { return abStartMs; }
+    public int abEndMs() { return abEndMs; }
+
+    // -------------------------------------------------------- Bookmarks
+
+    public void saveBookmark() {
+        Song s = current();
+        if (s == null || s.path == null) return;
+        bookmarks.put(s.path, Math.max(0, position()));
+        persistBookmarks();
+        broadcast();
+    }
+
+    public void clearBookmark() {
+        Song s = current();
+        if (s == null || s.path == null) return;
+        bookmarks.remove(s.path);
+        persistBookmarks();
+        broadcast();
+    }
+
+    public boolean hasBookmark() {
+        Song s = current();
+        return s != null && s.path != null && bookmarks.containsKey(s.path);
+    }
+
+    public int bookmarkFor(String path) {
+        Integer value = path == null ? null : bookmarks.get(path);
+        return value == null ? -1 : value;
+    }
+
+    private void persistBookmarks() {
+        try {
+            JSONObject out = new JSONObject();
+            for (Map.Entry<String, Integer> entry : bookmarks.entrySet()) {
+                out.put(entry.getKey(), entry.getValue());
+            }
+            prefs.edit().putString("bookmarks", out.toString()).apply();
+        } catch (Exception ignored) {}
     }
 
     // --------------------------------------------------------- State
@@ -2044,6 +2202,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         if (incomingFx != null) { incomingFx.release(); incomingFx = null; }
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         abandonFocus();
+        persistBookmarks();
         super.onDestroy();
     }
 }

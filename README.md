@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.4** (latest) — **gapless playback** when crossfade is off: the next track is preloaded into the same ExoPlayer playlist so album and queue tracks join without silence. Voice search also understands albums and artists now (“play the album Test Album”), and “play music” starts the library
+- **v6.5** (latest) — **audio toolkit**: a 10-band equalizer with preamp and soft limiter, headphone crossfeed, mono/channel swap, skip silence, A–B repeat, per-track bookmarks, and R128 gain tags for Opus/OGG
+- **v6.4** — **gapless playback** when crossfade is off: the next track is preloaded into the same ExoPlayer playlist so album and queue tracks join without silence. Voice search also understands albums and artists now (“play the album Test Album”), and “play music” starts the library
 - **v6.3** — **voice search in Android Auto**: Assistant queries are matched locally against title, artist, album and filename; “play X” starts the best match and keeps the library queue. No microphone or internet permission is added — the car does the speech recognition
 - **v6.2** — **Android Auto** support: the car can browse Songs, Albums, Artists and Playlists and start playback through the app's own queue; the same Media3 session also drives Bluetooth, lock-screen and Wear media controls
 - **v6.1** — transport and metadata now run on **Media3 `MediaSession`**: the system media card and lock screen show live position, title, artist and cover art, while play/pause/next/previous still go through the app's own queue and shuffle logic
@@ -80,10 +81,11 @@ onward are signed with the project release key; earlier APKs were debug-signed. 
 - Queue with shuffle, repeat off/all/one, play-next, add-to-queue, remove and reorder (drag or menu)
 - **Crossfade** between tracks with adjustable 2–15 s fade length
 - **ReplayGain** volume normalization (track/album tags, with fallback), now peak-aware:
-  positive gain is applied as a safe boost without clipping, with a track/album mode toggle
+  positive gain is applied as a safe boost without clipping, with a track/album mode toggle; Opus/OGG **R128** gain tags are read as a fallback
 - Equal-power crossfade (no mid-fade loudness dip), effects applied to both players during fades
-- Per-song playback speed 0.5x–2x, device equalizer with presets and manual bands,
-  plus optional bass boost and loudness sliders in the new **Sound** dialog
+- Per-song playback speed 0.5x–2x, a **10-band equalizer** with presets, preamp and soft limiter, plus optional bass boost and loudness sliders in the **Sound** dialog
+- **Headphone crossfeed**, mono downmix and left/right swap, and optional **skip silence**
+- **A–B repeat** and per-track **bookmarks** from the ⋯ menu; bookmarks resume automatically when a track starts
 - Sleep timer with a 5-second fade-out, plus an **end of track** stop option; app volume with ReplayGain-aware scaling
 - Background foreground-service playback, notification controls, MediaSession + hardware keys
 
@@ -202,7 +204,8 @@ res/values/styles.xml, colors.xml
 src/com/themusicplayer/app/
     MainActivity.java        UI, browsing, menus, dialogs, animations
     MusicService.java        Media3 playback engine, crossfade, ReplayGain, media session/browser, notification, equalizer
-    BalanceProcessor.java    stereo-balance PCM processor for the Media3 audio sink
+    BalanceProcessor.java    stereo balance, crossfeed, mono and channel swap PCM processor
+    EqProcessor.java         10-band biquad equalizer, preamp and soft limiter PCM processor
     Library.java             MediaStore queries, sorting, filtering, grouping, genres
     Art.java                 embedded cover art, cache, colour extraction, rounded covers
     AmbientBackground.java   animated translucent gradient backdrop

@@ -70,8 +70,29 @@ public final class ReplayGain {
         String fallback = albumMode ? "REPLAYGAIN_TRACK_GAIN" : "REPLAYGAIN_ALBUM_GAIN";
         Float a = parseGain(text, primary);
         if (a != null) return a;
+        // Opus/OGG often carry EBU R128 tags instead of ReplayGain. Q7.8 dB,
+        // referenced to -23 LUFS; +5 dB maps it to the ReplayGain target.
+        Float r128 = parseR128(text, albumMode);
+        if (r128 != null) return r128;
         Float b = parseGain(text, fallback);
         return b == null ? Float.NaN : b;
+    }
+
+    private static Float parseR128(String text, boolean albumMode) {
+        String key = albumMode ? "R128_ALBUM_GAIN" : "R128_TRACK_GAIN";
+        int at = text.indexOf(key);
+        if (at < 0) return null;
+        int sep = text.indexOf('=', at + key.length());
+        if (sep < 0) sep = text.indexOf(':', at + key.length());
+        if (sep < 0) return null;
+        String tail = text.substring(sep + 1, Math.min(text.length(), sep + 18)).trim();
+        Matcher m = Pattern.compile("([+-]?\\d+)").matcher(tail);
+        if (!m.find()) return null;
+        try {
+            return Integer.parseInt(m.group(1)) / 256f + 5f;
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     /** Returns {peakDb, 1} when found, or null. Peak tags normally store linear amplitude. */
