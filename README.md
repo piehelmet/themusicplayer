@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.5** (latest) — **audio toolkit**: a 10-band equalizer with preamp and soft limiter, headphone crossfeed, mono/channel swap, skip silence, A–B repeat, per-track bookmarks, and R128 gain tags for Opus/OGG
+- **v6.5.1** (latest) — versioned builds: the APK reports the release version (`6.5.1`, `versionCode 60501`), About shows it, and every future tag gets a higher version code so updates install cleanly
+- **v6.5** — **audio toolkit**: a 10-band equalizer with preamp and soft limiter, headphone crossfeed, mono/channel swap, skip silence, A–B repeat, per-track bookmarks, and R128 gain tags for Opus/OGG
 - **v6.4** — **gapless playback** when crossfade is off: the next track is preloaded into the same ExoPlayer playlist so album and queue tracks join without silence. Voice search also understands albums and artists now (“play the album Test Album”), and “play music” starts the library
 - **v6.3** — **voice search in Android Auto**: Assistant queries are matched locally against title, artist, album and filename; “play X” starts the best match and keeps the library queue. No microphone or internet permission is added — the car does the speech recognition
 - **v6.2** — **Android Auto** support: the car can browse Songs, Albums, Artists and Playlists and start playback through the app's own queue; the same Media3 session also drives Bluetooth, lock-screen and Wear media controls
