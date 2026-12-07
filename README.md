@@ -11,13 +11,14 @@ Musicolet's code, branding, assets, or licensing.
 adb install -r TheMusicPlayer.apk
 ```
 
-Package: `com.themusicplayer.app` · minSdk 21 · targetSdk 34
+Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 ## Releases
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v5.17** (latest) — GitHub Actions builds every push and publishes a release with the signed APK on each `v*` tag
+- **v6.0** (latest) — playback moved to **AndroidX Media3 / ExoPlayer** and the build to **Gradle + AGP**; same offline app, wider codec support, `minSdk` is now 23
+- **v5.17** — GitHub Actions builds every push and publishes a release with the signed APK on each `v*` tag
 - **v5.16** — releases are now signed with a dedicated 4096-bit release key instead of the debug key
 - **v5.15** — **Tron: Legacy** adds a third Grid variant that blends cyan and orange with a subtle CRT scanline/refresh overlay, dual-colour meters and an orange active row
 - **v5.14** — Tron and Tron: Clu use the bundled **Orbitron** face, and the JDK crest now recolours to each theme's ink and accent instead of sitting on a fixed black tile
@@ -67,6 +68,7 @@ onward are signed with the project release key; earlier APKs were debug-signed. 
 - Cover art from embedded tags with generated colour-themed placeholders
 
 ### Playback engine
+- **Media3 / ExoPlayer** engine: the queue, crossfade, ReplayGain, speed and effects all run on ExoPlayer, with a small PCM processor providing stereo balance
 - Queue with shuffle, repeat off/all/one, play-next, add-to-queue, remove and reorder (drag or menu)
 - **Crossfade** between tracks with adjustable 2–15 s fade length
 - **ReplayGain** volume normalization (track/album tags, with fallback), now peak-aware:
@@ -190,7 +192,8 @@ res/xml/widget_info.xml
 res/values/styles.xml, colors.xml
 src/com/themusicplayer/app/
     MainActivity.java        UI, browsing, menus, dialogs, animations
-    MusicService.java        playback, crossfade, ReplayGain, MediaSession, notification, equalizer
+    MusicService.java        Media3 playback engine, crossfade, ReplayGain, MediaSession, notification, equalizer
+    BalanceProcessor.java    stereo-balance PCM processor for the Media3 audio sink
     Library.java             MediaStore queries, sorting, filtering, grouping, genres
     Art.java                 embedded cover art, cache, colour extraction, rounded covers
     AmbientBackground.java   animated translucent gradient backdrop
@@ -207,7 +210,6 @@ src/com/themusicplayer/app/
     M3u.java                 M3U/M3U8 writer and M3U/PLS reader
     Lyrics.java              .lrc parser
 brand/make_icon.ps1          regenerates the launcher icon PNGs
-build.ps1                    repeatable build
 ```
 
 Orbitron is © The Orbitron Project Authors and is bundled under the SIL Open Font License 1.1

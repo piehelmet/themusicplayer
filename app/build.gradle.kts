@@ -15,12 +15,12 @@ val keystoreProps = Properties().apply {
 
 android {
     namespace = "com.themusicplayer.app"
-    compileSdk = 35
-    buildToolsVersion = "35.0.0"
+    compileSdk = 36
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "com.themusicplayer.app"
-        minSdk = 21
+        minSdk = 23
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
@@ -77,6 +77,10 @@ android {
             )
         }
     }
+}
+
+dependencies {
+    implementation("androidx.media3:media3-exoplayer:1.11.1")
 }
 
 // Publish the APK at the repo root, matching the previous build script so the

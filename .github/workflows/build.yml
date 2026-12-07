@@ -1,6 +1,6 @@
 name: Build APK
 
-# Builds on every push and pull request. Pushing a tag like v5.17 also publishes
+# Builds on every push and pull request. Pushing a tag like v6.0 also publishes
 # a GitHub release with the signed APK attached.
 on:
   push:
@@ -44,7 +44,7 @@ jobs:
           if (-not $sdkmanager) { throw "sdkmanager.bat not found under $sdk" }
           $ProgressPreference = 'SilentlyContinue'
           1..50 | ForEach-Object { 'y' } | & $sdkmanager.FullName --licenses 2>&1 | Out-Null
-          & $sdkmanager.FullName 'platforms;android-35' 'build-tools;35.0.0'
+          & $sdkmanager.FullName 'platforms;android-36' 'build-tools;36.0.0'
           if ($LASTEXITCODE) { throw 'sdkmanager failed to install platform/build-tools' }
           Get-ChildItem (Join-Path $sdk 'build-tools') -Directory | Select-Object -ExpandProperty Name
 

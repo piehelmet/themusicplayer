@@ -14,12 +14,12 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
-import android.media.MediaPlayer;
 import android.media.audiofx.BassBoost;
 import android.media.audiofx.Equalizer;
 import android.media.audiofx.LoudnessEnhancer;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
+import android.net.Uri;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
@@ -27,9 +27,20 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -53,8 +64,10 @@ public class MusicService extends Service {
     private static final int NOTIFICATION_ID = 42;
 
     private final IBinder binder = new LocalBinder();
-    private MediaPlayer player;
-    private MediaPlayer incoming;
+    private ExoPlayer player;
+    private ExoPlayer incoming;
+    private BalanceProcessor mixer;
+    private BalanceProcessor incomingMixer;
     private MediaSession session;
     private AudioFx fx;
     private AudioFx incomingFx;
@@ -82,6 +95,7 @@ public class MusicService extends Service {
     private float fadeScale = 1f;
     private long crossStart = 0;
     private boolean prepared = false;
+    private boolean autoPlayOnReady = false;
     private boolean incomingPrepared = false;
     private boolean crossfading = false;
     private int accent = 0xFF5B8CFF;
@@ -258,7 +272,7 @@ public class MusicService extends Service {
 
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         registerAudioWatchers();
-        player = newPlayer();
+        player = newPlayer(true);
         session = new MediaSession(this, "TheMusicPlayer");
         session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
         session.setCallback(new MediaSession.Callback() {
@@ -335,46 +349,125 @@ public class MusicService extends Service {
         resumeOnFocusGain = false;
     }
 
-    private MediaPlayer newPlayer() {
-        MediaPlayer mp = new MediaPlayer();
-        mp.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK);
-        armPlayer(mp);
-        return mp;
+    /** Creates a Media3 player with a balance processor wired into its audio sink. */
+    private ExoPlayer newPlayer(boolean primary) {
+        final BalanceProcessor processor = new BalanceProcessor();
+        processor.setBalance(balance);
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this) {
+            @Override
+            protected AudioSink buildAudioSink(android.content.Context context,
+                                               boolean enableFloatOutput,
+                                               boolean enableAudioTrackPlaybackParams) {
+                return new DefaultAudioSink.Builder(context)
+                        .setAudioProcessors(new AudioProcessor[]{processor})
+                        .setEnableFloatOutput(enableFloatOutput)
+                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                        .build();
+            }
+        };
+        ExoPlayer p = new ExoPlayer.Builder(this, renderers).build();
+        p.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .build(), false);
+        p.setHandleAudioBecomingNoisy(false);
+        p.setWakeMode(C.WAKE_MODE_LOCAL);
+        if (primary) mixer = processor; else incomingMixer = processor;
+        armPlayer(p);
+        return p;
     }
 
-    /**
-     * Attaches the real completion/error behaviour. The {@code p == player} guard
-     * lets the same listeners sit on a crossfade-incoming player: they stay dormant
-     * until that player is promoted, so the track after a crossfade still advances.
-     */
-    private void armPlayer(MediaPlayer mp) {
-        mp.setOnCompletionListener(p -> {
-            if (p != player) return;
-            if (crossfading) {
-                // The incoming track is already running; finish the handover even
-                // if the fade tick ran late (slow device or a heavy decoder).
-                if (incomingPrepared) finishCrossfade();
-                else { cancelCrossfade(); advanceAfterCompletion(); }
-            } else if (sleepFading) {
-                fadeScale = 0f;
-                pause();
-            } else if (sleepAtTrackEnd) {
-                sleepAtTrackEnd = false;
-                try { p.seekTo(0); } catch (Exception ignored) {}
-                pause();
-            } else {
-                advanceAfterCompletion();
+    /** Attaches completion/error behaviour; listeners stay dormant until promoted. */
+    private void armPlayer(ExoPlayer p) {
+        p.addListener(new Player.Listener() {
+            @Override public void onPlaybackStateChanged(int state) {
+                if (p == player) {
+                    if (state == Player.STATE_READY) onPrimaryReady();
+                    else if (state == Player.STATE_ENDED) onPrimaryEnded();
+                } else if (p == incoming && state == Player.STATE_READY) {
+                    onIncomingReady();
+                }
+            }
+
+            @Override public void onPlayerError(PlaybackException error) {
+                if (p == incoming) cancelCrossfade();
+                else if (p == player) advanceAfterCompletion();
+            }
+
+            @Override public void onAudioSessionIdChanged(int audioSessionId) {
+                if (p != player || fx != null || audioSessionId <= 0) return;
+                fx = new AudioFx(audioSessionId);
+                applyFx(fx, current());
             }
         });
-        mp.setOnErrorListener((p, what, extra) -> {
-            if (p == incoming) {
-                // A failed incoming player just abandons the crossfade.
-                cancelCrossfade();
-            } else if (p == player) {
-                advanceAfterCompletion();
-            }
-            return true;
-        });
+    }
+
+    /** The active track finished (or errored). Mirrors the old MediaPlayer behaviour. */
+    private void onPrimaryEnded() {
+        if (crossfading) {
+            if (incomingPrepared) finishCrossfade();
+            else { cancelCrossfade(); advanceAfterCompletion(); }
+        } else if (sleepFading) {
+            fadeScale = 0f;
+            pause();
+        } else if (sleepAtTrackEnd) {
+            sleepAtTrackEnd = false;
+            try { player.seekTo(0); } catch (Exception ignored) {}
+            pause();
+        } else {
+            advanceAfterCompletion();
+        }
+    }
+
+    /** Runs once per loaded track when the player becomes ready. */
+    private void onPrimaryReady() {
+        if (prepared) return;
+        prepared = true;
+        Song song = current();
+        fx = createFx(player);
+        applyFx(fx, song);
+        if (pendingSeekMs > 0) {
+            long duration = player.getDuration();
+            int target = duration > 0 ? (int) Math.min(pendingSeekMs, duration) : pendingSeekMs;
+            try { player.seekTo(target); } catch (Exception ignored) {}
+        }
+        pendingSeekMs = 0;
+        applyVolume();
+        if (autoPlayOnReady && focusGranted) {
+            try { player.play(); } catch (Exception ignored) {}
+            applySpeed(player);
+            session.setActive(true);
+            if (!wakeLock.isHeld()) wakeLock.acquire(10 * 60 * 1000L);
+            if (song != null) history.record(song);
+            markShuffleStarted();
+            updateState(PlaybackState.STATE_PLAYING);
+            startForeground(NOTIFICATION_ID, notification());
+        } else {
+            updateState(PlaybackState.STATE_PAUSED);
+        }
+        if (song != null) accent = Art.accent(Art.get(this, song));
+        updateMetadata();
+        notifyWidget();
+        broadcast();
+    }
+
+    /** Prepares the crossfade-incoming track; the fade starts when it is ready. */
+    private void onIncomingReady() {
+        if (incoming == null || incomingPrepared) return;
+        if (!focusGranted || !isPlaying()) {
+            handler.post(this::cancelCrossfade);
+            return;
+        }
+        incomingPrepared = true;
+        crossfading = true;
+        crossStart = System.currentTimeMillis();
+        Song incomingSong = incomingSong();
+        incomingFx = createFx(incoming);
+        applyFx(incomingFx, incomingSong);
+        incoming.setVolume(0f);
+        try { incoming.play(); } catch (Exception ignored) {}
+        applySpeed(incoming);
+        broadcast();
     }
 
     /** Auto-advance at the end of a track, honouring repeat and end-of-queue. */
@@ -505,47 +598,12 @@ public class MusicService extends Service {
         final boolean shouldAutoPlay = autoPlay;
         Song song = queue.get(index);
         prepared = false;
+        autoPlayOnReady = shouldAutoPlay;
         if (fx != null) { fx.release(); fx = null; }
         try {
-            player.reset();
-            player.setDataSource(song.path);
-            player.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build());
-            player.setOnPreparedListener(mp -> {
-                prepared = true;
-                fx = createFx(mp);
-                applyFx(fx, song);
-                if (pendingSeekMs > 0) {
-                    try {
-                        int duration = mp.getDuration();
-                        mp.seekTo(duration > 0 ? Math.min(pendingSeekMs, duration) : pendingSeekMs);
-                    } catch (Exception ignored) {
-                    }
-                }
-                pendingSeekMs = 0;
-                applyVolume();
-                if (shouldAutoPlay && focusGranted) {
-                    mp.start();
-                    // setPlaybackParams can start a prepared player, so only apply speed
-                    // after the explicit start (and never while restoring a paused session).
-                    applySpeed(mp, true);
-                    session.setActive(true);
-                    if (!wakeLock.isHeld()) wakeLock.acquire(10 * 60 * 1000L);
-                    history.record(song);
-                    markShuffleStarted();
-                    updateState(PlaybackState.STATE_PLAYING);
-                    startForeground(NOTIFICATION_ID, notification());
-                } else {
-                    updateState(PlaybackState.STATE_PAUSED);
-                }
-                accent = Art.accent(Art.get(this, song));
-                updateMetadata();
-                notifyWidget();
-                broadcast();
-            });
-            player.prepareAsync();
+            player.stop();
+            player.setMediaItem(MediaItem.fromUri(Uri.fromFile(new File(song.path))));
+            player.prepare();
         } catch (Exception e) {
             next(true);
         }
@@ -568,36 +626,16 @@ public class MusicService extends Service {
     private void prepareIncoming(int nextIndex) {
         try {
             if (incoming != null) { incoming.release(); incoming = null; }
-            // Keep the completion/error handlers installed by newPlayer(): once the fade
-            // hands this player over it becomes the active player and must keep advancing
-            // the queue when its track ends. An error while it is still the incoming
-            // player only abandons the crossfade.
-            MediaPlayer mp = newPlayer();
+            // Keep the listeners installed by newPlayer(): once the fade hands this
+            // player over it becomes the active player and must keep advancing the
+            // queue when its track ends. An error while it is still incoming only
+            // abandons the crossfade.
             incomingPrepared = false;
             incomingIndex = nextIndex;
-            incoming = mp;
-            mp.setDataSource(queue.get(nextIndex).path);
-            mp.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build());
+            incoming = newPlayer(false);
             Song incomingSong = queue.get(nextIndex);
-            mp.setOnPreparedListener(p -> {
-                if (!focusGranted || !isPlaying()) {
-                    handler.post(this::cancelCrossfade);
-                    return;
-                }
-                incomingPrepared = true;
-                crossfading = true;
-                crossStart = System.currentTimeMillis();
-                incomingFx = createFx(p);
-                applyFx(incomingFx, incomingSong);
-                p.setVolume(0f, 0f);
-                p.start();
-                applySpeed(p, true);
-                broadcast();
-            });
-            mp.prepareAsync();
+            incoming.setMediaItem(MediaItem.fromUri(Uri.fromFile(new File(incomingSong.path))));
+            incoming.prepare();
         } catch (Exception e) {
             cancelCrossfade();
         }
@@ -622,15 +660,17 @@ public class MusicService extends Service {
         double angle = f * Math.PI / 2.0;
         float v1 = clamp((float) (volume * fadeScale * g1 * Math.cos(angle)));
         float v2 = clamp((float) (volume * fadeScale * g2 * Math.sin(angle)));
-        try { player.setVolume(v1, v1); incoming.setVolume(v2, v2); } catch (Exception ignored) {}
+        try { player.setVolume(v1); incoming.setVolume(v2); } catch (Exception ignored) {}
         if (f >= 1f) finishCrossfade();
     }
 
     private void finishCrossfade() {
-        MediaPlayer old = player;
-        MediaPlayer next = incoming;
+        ExoPlayer old = player;
+        ExoPlayer next = incoming;
         if (next == null) { crossfading = false; return; }
         player = next;
+        mixer = incomingMixer;
+        incomingMixer = null;
         incoming = null;
         index = incomingIndex;
         Song now = current();
@@ -639,7 +679,6 @@ public class MusicService extends Service {
         prepared = true;
         incomingPrepared = false;
         crossfading = false;
-        try { old.stop(); } catch (Exception ignored) {}
         try { old.release(); } catch (Exception ignored) {}
         if (fx != null) { fx.release(); fx = null; }
         fx = incomingFx;
@@ -657,11 +696,11 @@ public class MusicService extends Service {
 
     private void cancelCrossfade() {
         if (incoming != null) {
-            try { incoming.stop(); } catch (Exception ignored) {}
             try { incoming.release(); } catch (Exception ignored) {}
         }
         if (incomingFx != null) { incomingFx.release(); incomingFx = null; }
         incoming = null;
+        incomingMixer = null;
         incomingPrepared = false;
         crossfading = false;
         incomingIndex = -1;
@@ -815,10 +854,10 @@ public class MusicService extends Service {
             if (prepared) {
                 try {
                     applyVolume();
-                    player.start();
-                    applySpeed(player, true);
+                    player.play();
+                    applySpeed(player);
                     history.touch(current());
-                } catch (IllegalStateException e) { playCurrent(); return; }
+                } catch (Exception e) { playCurrent(); return; }
             } else { playCurrent(); return; }
         }
         session.setActive(true);
@@ -833,7 +872,7 @@ public class MusicService extends Service {
         resumeOnFocusGain = false;
         sleepFading = false;
         cancelCrossfade();
-        try { if (player != null && player.isPlaying()) player.pause(); } catch (Exception ignored) {}
+        try { if (player != null) player.pause(); } catch (Exception ignored) {}
         updateState(PlaybackState.STATE_PAUSED);
         if (wakeLock.isHeld()) wakeLock.release();
         stopForeground(false);
@@ -847,7 +886,11 @@ public class MusicService extends Service {
     public void seek(int ms) {
         cancelCrossfade();
         if (!prepared) return;
-        try { player.seekTo(Math.max(0, Math.min(ms, player.getDuration()))); } catch (Exception ignored) {}
+        try {
+            long duration = player.getDuration();
+            long target = duration > 0 ? Math.min(ms, duration) : ms;
+            player.seekTo(Math.max(0, target));
+        } catch (Exception ignored) {}
         broadcast();
     }
 
@@ -866,19 +909,9 @@ public class MusicService extends Service {
         broadcast();
     }
 
-    private void applySpeed(MediaPlayer mp) { applySpeed(mp, false); }
-
-    private void applySpeed(MediaPlayer mp, boolean afterStart) {
-        if (mp == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
-        try {
-            // Calling setPlaybackParams on a prepared-but-paused player starts it on
-            // several Android versions, so only touch the rate while already playing
-            // (or immediately after an explicit start()).
-            if (!afterStart && !mp.isPlaying()) return;
-            android.media.PlaybackParams params = new android.media.PlaybackParams();
-            params.setSpeed(speed);
-            mp.setPlaybackParams(params);
-        } catch (Exception ignored) {}
+    private void applySpeed(ExoPlayer mp) {
+        if (mp == null) return;
+        try { mp.setPlaybackSpeed(speed); } catch (Exception ignored) {}
     }
 
     public void setSleepTimer(long minutes) {
@@ -954,11 +987,12 @@ public class MusicService extends Service {
 
     private void applyVolume() {
         if (player == null) return;
+        // Media3's volume is a single gain; the stereo balance is applied to the PCM
+        // stream by BalanceProcessor, so update it here alongside the gain.
         float v = clamp(volume * fadeScale * gain(current()));
-        // Balance attenuates one channel; at centre both stay at full volume.
-        float left = v * Math.min(1f, 2f * (1f - balance));
-        float right = v * Math.min(1f, 2f * balance);
-        try { player.setVolume(left, right); } catch (Exception ignored) {}
+        try { player.setVolume(v); } catch (Exception ignored) {}
+        if (mixer != null) mixer.setBalance(balance);
+        if (incomingMixer != null) incomingMixer.setBalance(balance);
         applyFx(fx, current());
         applyFx(incomingFx, incomingSong());
     }
@@ -967,7 +1001,7 @@ public class MusicService extends Service {
         return incomingIndex >= 0 && incomingIndex < queue.size() ? queue.get(incomingIndex) : null;
     }
 
-    private AudioFx createFx(MediaPlayer mp) {
+    private AudioFx createFx(ExoPlayer mp) {
         try {
             int session = mp.getAudioSessionId();
             if (session <= 0) return null;
@@ -1059,8 +1093,20 @@ public class MusicService extends Service {
     public int currentIndex() { return index; }
     public List<Song> queue() { return queue; }
     public boolean isPlaying() { try { return player != null && player.isPlaying(); } catch (Exception e) { return false; } }
-    public int position() { if (!prepared) return 0; try { return player.getCurrentPosition(); } catch (Exception e) { return 0; } }
-    public int duration() { if (!prepared) return 0; try { return player.getDuration(); } catch (Exception e) { return 0; } }
+    public int position() {
+        if (!prepared) return 0;
+        try {
+            long p = player.getCurrentPosition();
+            return p < 0 ? 0 : (int) p;
+        } catch (Exception e) { return 0; }
+    }
+    public int duration() {
+        if (!prepared) return 0;
+        try {
+            long d = player.getDuration();
+            return d <= 0 ? 0 : (int) d;
+        } catch (Exception e) { return 0; }
+    }
     public boolean shuffle() { return shuffle; }
     public int repeat() { return repeat; }
     public float speed() { return speed; }
