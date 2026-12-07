@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 21 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v5.16** (latest) — releases are now signed with a dedicated 4096-bit release key instead of the debug key
+- **v5.17** (latest) — GitHub Actions builds every push and publishes a release with the signed APK on each `v*` tag
+- **v5.16** — releases are now signed with a dedicated 4096-bit release key instead of the debug key
 - **v5.15** — **Tron: Legacy** adds a third Grid variant that blends cyan and orange with a subtle CRT scanline/refresh overlay, dual-colour meters and an orange active row
 - **v5.14** — Tron and Tron: Clu use the bundled **Orbitron** face, and the JDK crest now recolours to each theme's ink and accent instead of sitting on a fixed black tile
 - **v5.13** — the header now uses the **JDK crest logo** instead of the app-name text, and the Tron themes drop monospace for the standard app typeface
@@ -147,6 +148,21 @@ falling back to the debug key only when the file is missing.
 Because the release key differs from the debug key, installing over an older debug build needs
 a one-time `adb uninstall com.themusicplayer.app` first.
 
+### Continuous integration
+
+`.github/workflows/build.yml` builds the APK on every push and pull request using the same
+`build.ps1`. On a `v*` tag it also publishes a GitHub release with the signed APK attached.
+The workflow restores the release keystore from repository secrets:
+
+| Secret | Purpose |
+|---|---|
+| `KEYSTORE_BASE64` | Base64 of `release.jks` |
+| `KEYSTORE_PASSWORD` | Store and key password |
+| `KEY_ALIAS` | Key alias (`themusicplayer`) |
+
+Without those secrets (for example on a fork's pull request) the build falls back to the debug
+key and skips publication, so nothing leaks and the job still verifies compilation.
+
 To install on a connected phone/emulator (USB debugging enabled), double-click `install.cmd`
 or run `adb install -r TheMusicPlayer.apk`. No device is required to produce the APK.
 
@@ -197,5 +213,4 @@ Orbitron is © The Orbitron Project Authors and is bundled under the SIL Open Fo
 ## Roadmap
 
 Chromecast / Cast SDK integration (needs internet permission and Google Play services),
-true gapless decoding for formats that support it, CI builds that produce the APK on every
-tag, and a Play Store listing.
+true gapless decoding for formats that support it, and a Play Store listing.
