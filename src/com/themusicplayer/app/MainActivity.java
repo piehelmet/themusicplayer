@@ -16,6 +16,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.database.ContentObserver;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -165,6 +166,12 @@ public class MainActivity extends Activity {
     private int placeholderTheme = -1;
 
     private final ExecutorService artLoader = Executors.newFixedThreadPool(2);
+    private final ExecutorService libraryLoader = Executors.newSingleThreadExecutor();
+    private boolean libraryLoading;
+    private boolean libraryReloadQueued;
+    private final Handler refreshHandler = new Handler(Looper.getMainLooper());
+    private final Runnable refreshRunnable = this::loadLibrary;
+    private ContentObserver libraryObserver;
     private final Map<String, List<ImageView>> pendingArtViews = new HashMap<>();
     private List<String> cachedGenres = new ArrayList<>();
     private final List<History.Entry> historyEntries = new ArrayList<>();
@@ -1226,14 +1233,62 @@ public class MainActivity extends Activity {
     }
 
     private void loadLibrary() {
-        allSongs.clear();
-        allSongs.addAll(Library.exclude(Library.load(this), excludedFolders()));
-        cachedGenres = Library.genres(this, allSongs);
-        buildGroupCounts();
-        if (allSongs.isEmpty())
-            toast("No music found. Add audio files or check excluded folders.");
-        animateItems = true;
-        rebuild();
+        if (libraryLoading) { libraryReloadQueued = true; return; }
+        libraryLoading = true;
+        libraryLoader.execute(() -> {
+            List<Song> songs;
+            List<String> genres;
+            try {
+                songs = Library.exclude(Library.load(this), excludedFolders());
+                genres = Library.genres(this, songs);
+            } catch (Exception e) {
+                songs = new ArrayList<>();
+                genres = new ArrayList<>();
+            }
+            final List<Song> loaded = songs;
+            final List<String> loadedGenres = genres;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                libraryLoading = false;
+                allSongs.clear();
+                allSongs.addAll(loaded);
+                cachedGenres = loadedGenres;
+                buildGroupCounts();
+                if (allSongs.isEmpty())
+                    toast("No music found. Add audio files or check excluded folders.");
+                animateItems = true;
+                Art.clearFolderCache();
+                rebuild();
+                if (service != null) service.refreshLibraryCache();
+                if (libraryReloadQueued) {
+                    libraryReloadQueued = false;
+                    loadLibrary();
+                }
+            });
+        });
+    }
+
+    /** Keeps the library current when MediaStore changes (new/removed/edited files). */
+    private void registerLibraryObserver() {
+        if (libraryObserver != null) return;
+        libraryObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+            @Override public void onChange(boolean selfChange) {
+                refreshHandler.removeCallbacks(refreshRunnable);
+                refreshHandler.postDelayed(refreshRunnable, 1500);
+            }
+        };
+        try {
+            getContentResolver().registerContentObserver(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, libraryObserver);
+        } catch (Exception ignored) {}
+    }
+
+    private void unregisterLibraryObserver() {
+        if (libraryObserver == null) return;
+        try { getContentResolver().unregisterContentObserver(libraryObserver); }
+        catch (Exception ignored) {}
+        libraryObserver = null;
+        refreshHandler.removeCallbacks(refreshRunnable);
     }
 
     private String currentPlaylist() { return pickedName(playlists.names(), playlistPicker, "Playlist: "); }
@@ -2015,6 +2070,7 @@ public class MainActivity extends Activity {
         m.add("Theme: " + Theme.name());
         m.add("Fade length");
         m.add("ReplayGain: " + (service != null && service.replayGain() ? "on" : "off"));
+        m.add("Duck short prompts: " + (service != null && service.duckPrompts() ? "on" : "off"));
         m.add("ReplayGain mode: "
                 + (service != null && service.replayGainAlbumMode() ? "album" : "track"));
         m.add("Excluded folders");
@@ -2039,6 +2095,12 @@ public class MainActivity extends Activity {
                     boolean album = !service.replayGainAlbumMode();
                     service.setReplayGainAlbumMode(album);
                     toast(album ? "ReplayGain: album mode" : "ReplayGain: track mode");
+                }
+            } else if (t.startsWith("Duck short prompts")) {
+                if (service != null) {
+                    boolean duck = !service.duckPrompts();
+                    service.setDuckPrompts(duck);
+                    toast(duck ? "Ducking navigation prompts" : "Pausing for other audio");
                 }
             } else if (t.startsWith("ReplayGain")) {
                 if (service != null) { service.setReplayGain(!service.replayGain()); toast(t); }
@@ -2676,6 +2738,14 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void restartAfterRestore() {
+        try { stopService(new Intent(this, MusicService.class)); } catch (Exception ignored) {}
+        Intent restart = new Intent(this, MainActivity.class);
+        restart.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_NEW_TASK);
+        finishAffinity();
+        startActivity(restart);
+    }
+
     private void editTags(final Song song) {
         final EditText title = new EditText(this), artist = new EditText(this), album = new EditText(this);
         title.setText(song.title == null ? "" : song.title);
@@ -2704,14 +2774,14 @@ public class MainActivity extends Activity {
 
     private void backupToFile() {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        i.setType("text/plain");
-        i.putExtra(Intent.EXTRA_TITLE, "themusicplayer-playlists.txt");
+        i.setType("application/json");
+        i.putExtra(Intent.EXTRA_TITLE, "themusicplayer-backup.json");
         startActivityForResult(i, REQ_EXPORT);
     }
 
     private void restoreFromFile() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        i.setType("text/plain");
+        i.setType("*/*");
         i.addCategory(Intent.CATEGORY_OPENABLE);
         startActivityForResult(i, REQ_IMPORT);
     }
@@ -2795,13 +2865,24 @@ public class MainActivity extends Activity {
         try {
             if (req == REQ_EXPORT) {
                 try (OutputStream os = getContentResolver().openOutputStream(uri)) {
-                    if (os != null) os.write(playlists.exportAll().getBytes(StandardCharsets.UTF_8));
-                    toast("Backed up");
+                    if (os != null) os.write(Backup.export(this).getBytes(StandardCharsets.UTF_8));
+                    toast("Backup saved");
                 }
             } else if (req == REQ_IMPORT) {
-                playlists.importAll(readText(uri));
-                loadLibrary();
-                toast("Restored");
+                final String text = readText(uri);
+                new AlertDialog.Builder(this).setTitle("Restore backup")
+                        .setMessage("This replaces settings, EQ, playlists, favourites, history and "
+                                + "bookmarks. The app will restart to apply everything.")
+                        .setPositiveButton("Restore", (d, w) -> {
+                            try {
+                                Backup.restore(this, text);
+                                toast("Backup restored");
+                                restartAfterRestore();
+                            } catch (Exception e) {
+                                toast("Not a valid The Music Player backup");
+                            }
+                        })
+                        .setNegativeButton("Cancel", null).show();
             } else if (req == REQ_EXPORT_M3U) {
                 if (pendingExportSongs == null) return;
                 try (OutputStream os = getContentResolver().openOutputStream(uri)) {
@@ -2848,6 +2929,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        registerLibraryObserver();
         IntentFilter filter = new IntentFilter(MusicService.UPDATE);
         if (Build.VERSION.SDK_INT >= 33)
             registerReceiver(updateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
@@ -2858,6 +2940,7 @@ public class MainActivity extends Activity {
     @Override protected void onStop() {
         saveUiState();
         if (service != null) service.saveStateNow();
+        unregisterLibraryObserver();
         unregisterReceiver(updateReceiver);
         super.onStop();
     }
@@ -2867,6 +2950,7 @@ public class MainActivity extends Activity {
         if (service != null) service.saveStateNow();
         unregisterBackCallback();
         artLoader.shutdownNow();
+        libraryLoader.shutdownNow();
         try { unbindService(connection); } catch (Exception ignored) {}
         super.onDestroy();
     }

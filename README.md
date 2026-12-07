@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.5.1** (latest) — versioned builds: the APK reports the release version (`6.5.1`, `versionCode 60501`), About shows it, and every future tag gets a higher version code so updates install cleanly
+- **v6.6** (latest) — library housekeeping: automatic library refresh, background scans, full JSON backup/restore (settings, EQ/channels, playlists, favourites, history, bookmarks), filename relinking for moved tracks, and a “duck short prompts” audio-focus option; folder.jpg/cover.jpg art where Android still allows direct image reads
+- **v6.5.1** — versioned builds: the APK reports the release version (`6.5.1`, `versionCode 60501`), About shows it, and every future tag gets a higher version code so updates install cleanly
 - **v6.5** — **audio toolkit**: a 10-band equalizer with preamp and soft limiter, headphone crossfeed, mono/channel swap, skip silence, A–B repeat, per-track bookmarks, and R128 gain tags for Opus/OGG
 - **v6.4** — **gapless playback** when crossfade is off: the next track is preloaded into the same ExoPlayer playlist so album and queue tracks join without silence. Voice search also understands albums and artists now (“play the album Test Album”), and “play music” starts the library
 - **v6.3** — **voice search in Android Auto**: Assistant queries are matched locally against title, artist, album and filename; “play X” starts the best match and keeps the library queue. No microphone or internet permission is added — the car does the speech recognition
@@ -73,7 +74,7 @@ suffix (for example `6.5.1-dev`).
 - Staggered list entrance animations, springy chip/button feedback and smooth accent crossfades
 - Search is debounced, and group counts, artwork, row backgrounds and text keys are cached so filtering and scrolling stay responsive
 - Original echo-into-play launcher icon (adaptive on Android 8+, hand-drawn vectors/PNG for older devices)
-- Cover art from embedded tags with generated colour-themed placeholders
+- Cover art from embedded tags with generated colour-themed placeholders, plus folder.jpg/cover.jpg on Android 12 and older (newer scoped storage blocks direct image reads without extra permissions)
 
 ### Playback engine
 - **Media3 / ExoPlayer** engine: the queue, crossfade, ReplayGain, speed and effects all run on ExoPlayer, with a small PCM processor providing stereo balance
@@ -89,6 +90,7 @@ suffix (for example `6.5.1-dev`).
 - Per-song playback speed 0.5x–2x, a **10-band equalizer** with presets, preamp and soft limiter, plus optional bass boost and loudness sliders in the **Sound** dialog
 - **Headphone crossfeed**, mono downmix and left/right swap, and optional **skip silence**
 - **A–B repeat** and per-track **bookmarks** from the ⋯ menu; bookmarks resume automatically when a track starts
+- Optional **duck short prompts**: navigation and notification sounds lower the music instead of pausing it, with normal pause on sustained focus loss
 - Sleep timer with a 5-second fade-out, plus an **end of track** stop option; app volume with ReplayGain-aware scaling
 - Background foreground-service playback, notification controls, MediaSession + hardware keys
 
@@ -102,6 +104,9 @@ suffix (for example `6.5.1-dev`).
 - Playlists can keep their saved order; search covers title, artist, album, folder and filename
 - Sorting uses natural per-tab modes (Album for Albums, Artist for Artists, saved Order for Playlists)
 - Playlists: create, rename, delete, add songs, save current queue, export/import via SAF file picker
+- Library changes are picked up automatically (new, removed or edited files) with the scan running off the main thread; no manual rescan needed
+- **Backup to file** saves one JSON snapshot of settings, EQ/channels, playlists, favourites, history and bookmarks; **Restore** replaces them after confirmation and restarts the app
+- Restored queues **relink moved tracks by filename** and drop tracks that no longer exist
 - **M3U/M3U8 export and M3U/PLS import** for interchanging playlists with other players
 - **Multi-select**: long-press a song or use ⋯ → Select songs, then add to queue, add to a playlist, favourite or remove in bulk; **All** selects every visible track
 - Hide folders from the library
@@ -135,6 +140,7 @@ removes a single entry, and the ⋯ menu offers **Clear history**.
 - Genre listings are cached after each library scan instead of re-querying MediaStore during filtering.
 - Row artwork is decoded on a two-thread executor and delivered to recycled views only if the
   view still represents the same path, avoiding main-thread `MediaMetadataRetriever` stalls while scrolling.
+- Library scans run on a single background executor; a debounced `ContentObserver` refreshes after MediaStore changes.
 
 ## Build
 
@@ -222,6 +228,7 @@ src/com/themusicplayer/app/
     Playlists.java           persistent playlists in SharedPreferences
     Favorites.java           persistent favourite tracks by path
     History.java             persistent play history with counts and last-played times
+    Backup.java              full JSON backup/restore of settings, playlists, favourites and history
     M3u.java                 M3U/M3U8 writer and M3U/PLS reader
     Lyrics.java              .lrc parser
 brand/make_icon.ps1          regenerates the launcher icon PNGs

@@ -155,6 +155,8 @@ public class MusicService extends MediaBrowserServiceCompat {
     private boolean focusRequested;
     private boolean focusGranted;
     private boolean resumeOnFocusGain;
+    private boolean duckPrompts = false;
+    private boolean ducked = false;
 
     /** Pause as soon as another app takes over audio output. Permanent losses never auto-resume. */
     private final AudioManager.OnAudioFocusChangeListener focusListener =
@@ -164,6 +166,8 @@ public class MusicService extends MediaBrowserServiceCompat {
                             || change == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
                             || change == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK) {
                         focusGranted = true;
+                        ducked = false;
+                        applyVolume();
                         if (resumeOnFocusGain) {
                             resumeOnFocusGain = false;
                             play();
@@ -171,6 +175,7 @@ public class MusicService extends MediaBrowserServiceCompat {
                     } else if (change == AudioManager.AUDIOFOCUS_LOSS) {
                         focusGranted = false;
                         resumeOnFocusGain = false;
+                        ducked = false;
                         // Pause even if isPlaying() is momentarily false while preparing,
                         // so a competing source can never be talked over.
                         pause();
@@ -179,8 +184,16 @@ public class MusicService extends MediaBrowserServiceCompat {
                             || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
                         focusGranted = false;
                         boolean wasPlaying = isPlaying();
-                        pause();
-                        resumeOnFocusGain = wasPlaying;
+                        if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
+                                && duckPrompts && wasPlaying) {
+                            ducked = true;
+                            resumeOnFocusGain = false;
+                            applyVolume();
+                        } else {
+                            ducked = false;
+                            pause();
+                            resumeOnFocusGain = wasPlaying;
+                        }
                     }
                 }
             };
@@ -357,6 +370,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         history = new History(this);
         crossfadeOn = prefs.getBoolean("crossfade", true);
         replayGainOn = prefs.getBoolean("replaygain", true);
+        duckPrompts = prefs.getBoolean("duck_prompts", false);
         shuffle = prefs.getBoolean("shuffle", false);
         volume = prefs.getFloat("volume", 1f);
         balance = prefs.getFloat("balance", 0.5f);
@@ -819,14 +833,9 @@ public class MusicService extends MediaBrowserServiceCompat {
     private synchronized List<Song> autoSongs() {
         long now = System.currentTimeMillis();
         if (autoSongs != null && now - autoSongsAt <= 60_000L) return autoSongs;
-        Set<String> excluded = new HashSet<>();
-        String raw = prefs == null ? "" : prefs.getString("excluded_folders", "");
-        if (raw != null) {
-            for (String folder : raw.split("\n")) if (!folder.isEmpty()) excluded.add(folder);
-        }
         List<Song> songs;
         try {
-            songs = Library.exclude(Library.load(this), excluded);
+            songs = Library.exclude(Library.load(this), excludedFolders());
         } catch (Exception e) {
             songs = new ArrayList<>();
         }
@@ -835,6 +844,18 @@ public class MusicService extends MediaBrowserServiceCompat {
         autoSongsAt = now;
         return autoSongs;
     }
+
+    private Set<String> excludedFolders() {
+        Set<String> excluded = new HashSet<>();
+        String raw = prefs == null ? "" : prefs.getString("excluded_folders", "");
+        if (raw != null) {
+            for (String folder : raw.split("\n")) if (!folder.isEmpty()) excluded.add(folder);
+        }
+        return excluded;
+    }
+
+    /** Invalidates the Auto browse snapshot after the caller rescans the library. */
+    public void refreshLibraryCache() { autoSongs = null; }
 
     private Song songForMediaId(String mediaId) {
         if (mediaId == null) return null;
@@ -1798,7 +1819,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         if (player == null) return;
         // Media3's volume is a single gain; the stereo balance is applied to the PCM
         // stream by BalanceProcessor, so update it here alongside the gain.
-        float v = clamp(volume * fadeScale * gain(current()));
+        float v = clamp(volume * fadeScale * gain(current()) * (ducked ? 0.25f : 1f));
         try { player.setVolume(v); } catch (Exception ignored) {}
         if (mixer != null) mixer.setChannel(balance, crossfeed, mono, channelSwap);
         if (incomingMixer != null) incomingMixer.setChannel(balance, crossfeed, mono, channelSwap);
@@ -2039,6 +2060,17 @@ public class MusicService extends MediaBrowserServiceCompat {
     public float balance() { return balance; }
     public boolean crossfade() { return crossfadeOn; }
     public boolean replayGain() { return replayGainOn; }
+    public boolean duckPrompts() { return duckPrompts; }
+
+    public void setDuckPrompts(boolean on) {
+        duckPrompts = on;
+        prefs.edit().putBoolean("duck_prompts", on).apply();
+        if (!on && ducked) {
+            ducked = false;
+            applyVolume();
+        }
+        broadcast();
+    }
     public boolean replayGainAlbumMode() { return replayGainAlbum; }
     public int fadeSeconds() { return fadeMs / 1000; }
     public boolean crossfading() { return crossfading; }
@@ -2117,8 +2149,46 @@ public class MusicService extends MediaBrowserServiceCompat {
                         o.optLong("added", 0L)));
             }
             if (restored.isEmpty()) return;
-            queue.addAll(restored);
-            index = Math.max(0, Math.min(prefs.getInt("session_index", 0), queue.size() - 1));
+            final int savedIndex = Math.max(0,
+                    Math.min(prefs.getInt("session_index", 0), restored.size() - 1));
+            Song savedCurrent = restored.get(savedIndex);
+
+            // Repair moved/renamed files by filename; drop anything still missing.
+            List<Song> repaired = new ArrayList<>();
+            Map<String, Song> byName = null;
+            for (Song s : restored) {
+                File file = s.path == null ? null : new File(s.path);
+                if (file != null && file.isFile()) {
+                    repaired.add(s);
+                    continue;
+                }
+                if (byName == null) {
+                    byName = new HashMap<>();
+                    try {
+                        Set<String> excluded = excludedFolders();
+                        for (Song lib : Library.exclude(Library.load(this), excluded)) {
+                            if (lib.fileName != null) byName.putIfAbsent(lib.fileName, lib);
+                        }
+                    } catch (Exception ignored) {}
+                }
+                Song match = s.fileName == null ? null : byName.get(s.fileName);
+                if (match != null) repaired.add(match);
+            }
+            if (repaired.isEmpty()) return;
+
+            int newIndex = 0;
+            for (int i = 0; i < repaired.size(); i++) {
+                Song s = repaired.get(i);
+                if (savedCurrent.path != null && savedCurrent.path.equals(s.path)) {
+                    newIndex = i;
+                    break;
+                }
+                if (savedCurrent.fileName != null && savedCurrent.fileName.equals(s.fileName)) {
+                    newIndex = i;
+                }
+            }
+            queue.addAll(repaired);
+            index = Math.max(0, Math.min(newIndex, queue.size() - 1));
             resetShuffleState();
             pendingSeekMs = Math.max(0, prefs.getInt("session_position", 0));
             // Prepare without starting: playback resumes only when the user presses play.

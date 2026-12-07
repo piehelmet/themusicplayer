@@ -17,6 +17,12 @@ import java.io.File;
 public final class Art {
     private static final LruCache<String, Bitmap> CACHE = new LruCache<>(48);
     private static final LruCache<String, Drawable> ROUNDED = new LruCache<>(64);
+    private static final LruCache<String, Bitmap> FOLDER = new LruCache<>(32);
+    private static final LruCache<String, Boolean> FOLDER_CHECKED = new LruCache<>(128);
+    private static final String[] FOLDER_NAMES = {
+            "folder.jpg", "Folder.jpg", "cover.jpg", "Cover.jpg", "front.jpg", "Front.jpg",
+            "albumart.jpg", "AlbumArt.jpg", "album.jpg", "folder.png", "cover.png"
+    };
 
     private Art() {}
 
@@ -38,9 +44,40 @@ public final class Art {
         } finally {
             try { mmr.release(); } catch (Exception ignored) {}
         }
+        if (art == null) art = folderArt(song);
         if (art == null) art = placeholder(song);
         CACHE.put(song.path, art);
         return art;
+    }
+
+    /**
+     * folder.jpg / cover.jpg fallback. Scoped storage on Android 13+ blocks direct
+     * image reads with only the audio permission, so this works on Android 12 and
+     * older; newer devices fall back to the themed placeholder.
+     */
+    private static Bitmap folderArt(Song song) {
+        File dir = new File(song.path).getParentFile();
+        if (dir == null) return null;
+        String key = dir.getAbsolutePath();
+        Bitmap hit = FOLDER.get(key);
+        if (hit != null) return hit;
+        if (Boolean.FALSE.equals(FOLDER_CHECKED.get(key))) return null;
+        for (String name : FOLDER_NAMES) {
+            File file = new File(dir, name);
+            if (!file.isFile()) continue;
+            try {
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = 2;
+                Bitmap bitmap = BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+                if (bitmap != null) {
+                    FOLDER.put(key, bitmap);
+                    FOLDER_CHECKED.put(key, Boolean.TRUE);
+                    return bitmap;
+                }
+            } catch (Exception ignored) {}
+        }
+        FOLDER_CHECKED.put(key, Boolean.FALSE);
+        return null;
     }
 
     private static Bitmap placeholder(Song song) {
@@ -143,6 +180,12 @@ public final class Art {
         return d;
     }
 
+    /** Drops only folder-art caches, used after a library rescan finds new covers. */
+    public static void clearFolderCache() {
+        FOLDER.evictAll();
+        FOLDER_CHECKED.evictAll();
+    }
+
     public static void clear(String path) {
         if (path != null) CACHE.remove(path);
         ROUNDED.evictAll();
@@ -152,5 +195,7 @@ public final class Art {
     public static void clearAll() {
         CACHE.evictAll();
         ROUNDED.evictAll();
+        FOLDER.evictAll();
+        FOLDER_CHECKED.evictAll();
     }
 }
