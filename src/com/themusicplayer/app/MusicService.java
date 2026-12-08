@@ -157,6 +157,10 @@ public class MusicService extends MediaBrowserServiceCompat {
     private boolean resumeOnFocusGain;
     private boolean duckPrompts = false;
     private boolean ducked = false;
+    private boolean resumeAfterLossPref = true;
+    private boolean resumeAfterFocusLoss = false;
+    private int focusResumeAttempts = 0;
+    private final Runnable focusResumeRetry = this::tryResumeAfterFocusLoss;
 
     /** Pause as soon as another app takes over audio output. Permanent losses never auto-resume. */
     private final AudioManager.OnAudioFocusChangeListener focusListener =
@@ -167,6 +171,7 @@ public class MusicService extends MediaBrowserServiceCompat {
                             || change == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK) {
                         focusGranted = true;
                         ducked = false;
+                        stopFocusMonitor();
                         applyVolume();
                         if (resumeOnFocusGain) {
                             resumeOnFocusGain = false;
@@ -174,12 +179,14 @@ public class MusicService extends MediaBrowserServiceCompat {
                         }
                     } else if (change == AudioManager.AUDIOFOCUS_LOSS) {
                         focusGranted = false;
+                        boolean wasPlaying = isPlaying();
+                        pause();
                         resumeOnFocusGain = false;
                         ducked = false;
                         // Pause even if isPlaying() is momentarily false while preparing,
                         // so a competing source can never be talked over.
-                        pause();
                         abandonFocus();
+                        if (wasPlaying && resumeAfterLossPref) armFocusResume();
                     } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
                             || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
                         focusGranted = false;
@@ -193,6 +200,7 @@ public class MusicService extends MediaBrowserServiceCompat {
                             ducked = false;
                             pause();
                             resumeOnFocusGain = wasPlaying;
+                            if (wasPlaying && resumeAfterLossPref) armFocusResume();
                         }
                     }
                 }
@@ -208,10 +216,12 @@ public class MusicService extends MediaBrowserServiceCompat {
     private PowerManager.WakeLock wakeLock;
     private final Random random = new Random();
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private boolean tickerRunning;
     private int tickCount = 0;
     private History history;
     private int pendingSeekMs;
     private long lastStateSaveMs;
+    private boolean queueDirty = true;
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -241,9 +251,22 @@ public class MusicService extends MediaBrowserServiceCompat {
             tickCount++;
             if (tickCount % 2 == 0) broadcast();
             if (tickCount % 4 == 0) notifyWidget();
-            handler.postDelayed(this, 250);
+            if (needsTicker()) handler.postDelayed(this, 250);
+            else tickerRunning = false;
         }
     };
+
+    /** The 250 ms tick is only needed while something can change. */
+    private boolean needsTicker() {
+        return isPlaying() || crossfading || incoming != null || sleepFading
+                || sleepUntil > 0;
+    }
+
+    private void ensureTicker() {
+        if (tickerRunning) return;
+        tickerRunning = true;
+        handler.post(tick);
+    }
 
     public class LocalBinder extends Binder {
         public MusicService getService() { return MusicService.this; }
@@ -371,6 +394,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         crossfadeOn = prefs.getBoolean("crossfade", true);
         replayGainOn = prefs.getBoolean("replaygain", true);
         duckPrompts = prefs.getBoolean("duck_prompts", false);
+        resumeAfterLossPref = prefs.getBoolean("resume_after_loss", true);
         shuffle = prefs.getBoolean("shuffle", false);
         volume = prefs.getFloat("volume", 1f);
         balance = prefs.getFloat("balance", 0.5f);
@@ -424,7 +448,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         restoreState();
         // Opening the app never starts playback; the restored queue stays paused.
         resumeOnFocusGain = false;
-        handler.post(tick);
+        ensureTicker();
     }
 
     /** Pause when headphones are unplugged. */
@@ -477,6 +501,43 @@ public class MusicService extends MediaBrowserServiceCompat {
         focusRequested = false;
         focusGranted = false;
         resumeOnFocusGain = false;
+    }
+
+    /** Arm a resume attempt for after another app stops; only runs while paused. */
+    private void armFocusResume() {
+        resumeAfterFocusLoss = true;
+        focusResumeAttempts = 0;
+        handler.removeCallbacks(focusResumeRetry);
+        handler.postDelayed(focusResumeRetry, 1500);
+    }
+
+    private void tryResumeAfterFocusLoss() {
+        if (!resumeAfterFocusLoss) return;
+        if (++focusResumeAttempts > 720) { // about an hour at 5 s intervals
+            stopFocusMonitor();
+            return;
+        }
+        if (audioManager != null && audioManager.isMusicActive()) {
+            scheduleFocusRetry();
+            return;
+        }
+        if (requestFocus()) {
+            stopFocusMonitor();
+            play();
+        } else {
+            scheduleFocusRetry();
+        }
+    }
+
+    private void scheduleFocusRetry() {
+        if (!resumeAfterFocusLoss) return;
+        handler.removeCallbacks(focusResumeRetry);
+        handler.postDelayed(focusResumeRetry, 5000);
+    }
+
+    private void stopFocusMonitor() {
+        resumeAfterFocusLoss = false;
+        handler.removeCallbacks(focusResumeRetry);
     }
 
     /** Creates a Media3 player with a balance processor wired into its audio sink. */
@@ -605,6 +666,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         if (autoPlayOnReady && focusGranted) {
             try { player.play(); } catch (Exception ignored) {}
             applySpeed(player);
+            ensureTicker();
             if (!wakeLock.isHeld()) wakeLock.acquire(10 * 60 * 1000L);
             if (song != null) history.record(song);
             markShuffleStarted();
@@ -1140,6 +1202,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         cancelCrossfade();
         queue.clear();
         queue.addAll(songs);
+        queueDirty = true;
         index = queue.isEmpty() ? -1 : Math.max(0, Math.min(startIndex, queue.size() - 1));
         resetShuffleState();
         if (autoPlay) playCurrent();
@@ -1148,6 +1211,7 @@ public class MusicService extends MediaBrowserServiceCompat {
 
     public void addToQueue(List<Song> songs) {
         queue.addAll(songs);
+        queueDirty = true;
         if (index < 0 && !queue.isEmpty()) { index = 0; playCurrent(); }
         else { refreshWindow(); broadcast(); }
     }
@@ -1156,6 +1220,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         int at = (index < 0 ? 0 : index + 1);
         at = Math.min(at, queue.size());
         queue.add(at, song);
+        queueDirty = true;
         shiftShuffleForInsert(at);
         refreshWindow();
         broadcast();
@@ -1165,6 +1230,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         if (pos < 0 || pos >= queue.size()) return;
         boolean wasCurrent = pos == index;
         queue.remove(pos);
+        queueDirty = true;
         removeShuffleIndex(pos);
         if (queue.isEmpty()) { index = -1; pause(); return; }
         if (pos < index) index--;
@@ -1181,6 +1247,7 @@ public class MusicService extends MediaBrowserServiceCompat {
             if (!ids.contains(queue.get(i).id)) continue;
             if (i == index) removedCurrent = true;
             queue.remove(i);
+            queueDirty = true;
             removeShuffleIndex(i);
             if (i < index) index--;
         }
@@ -1194,6 +1261,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         if (from < 0 || to < 0 || from >= queue.size() || to >= queue.size() || from == to) return;
         Song moved = queue.remove(from);
         queue.add(to, moved);
+        queueDirty = true;
         if (index == from) index = to;
         else if (from < index && to >= index) index--;
         else if (from > index && to <= index) index++;
@@ -1270,6 +1338,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         Song song = queue.get(index);
         abStartMs = -1;
         abEndMs = -1;
+        ensureTicker();
         if (pendingSeekMs == 0 && autoPlay) {
             int saved = bookmarkFor(song.path);
             if (saved > 1000 && (song.durationMs <= 0 || saved < song.durationMs - 1000)) {
@@ -1645,6 +1714,7 @@ public class MusicService extends MediaBrowserServiceCompat {
     public void toggle() { if (isPlaying()) pause(); else play(); }
 
     public void play() {
+        stopFocusMonitor();
         resumeOnFocusGain = false;
         sleepFading = false;
         fadeScale = 1f;
@@ -1663,12 +1733,14 @@ public class MusicService extends MediaBrowserServiceCompat {
             } else { playCurrent(); return; }
         }
         if (!wakeLock.isHeld()) wakeLock.acquire(10 * 60 * 1000L);
+        ensureTicker();
         startForeground(NOTIFICATION_ID, notification());
         notifyWidget();
         broadcast();
     }
 
     public void pause() {
+        stopFocusMonitor();
         resumeOnFocusGain = false;
         sleepFading = false;
         cancelCrossfade();
@@ -1680,6 +1752,10 @@ public class MusicService extends MediaBrowserServiceCompat {
         notifyWidget();
         saveState();
         broadcast();
+        if (!needsTicker()) {
+            handler.removeCallbacks(tick);
+            tickerRunning = false;
+        }
     }
 
     public void seek(int ms) {
@@ -1723,6 +1799,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         sleepFading = false;
         fadeScale = 1f;
         sleepUntil = minutes <= 0 ? 0 : System.currentTimeMillis() + minutes * 60_000L;
+        if (sleepUntil > 0) ensureTicker();
         refreshWindow();
         applyVolume();
         broadcast();
@@ -2061,6 +2138,14 @@ public class MusicService extends MediaBrowserServiceCompat {
     public boolean crossfade() { return crossfadeOn; }
     public boolean replayGain() { return replayGainOn; }
     public boolean duckPrompts() { return duckPrompts; }
+    public boolean resumeAfterLoss() { return resumeAfterLossPref; }
+
+    public void setResumeAfterLoss(boolean on) {
+        resumeAfterLossPref = on;
+        prefs.edit().putBoolean("resume_after_loss", on).apply();
+        if (!on) stopFocusMonitor();
+        broadcast();
+    }
 
     public void setDuckPrompts(boolean on) {
         duckPrompts = on;
@@ -2089,25 +2174,28 @@ public class MusicService extends MediaBrowserServiceCompat {
         if (prefs == null) return;
         lastStateSaveMs = System.currentTimeMillis();
         try {
-            JSONArray arr = new JSONArray();
-            for (Song s : queue) {
-                JSONObject o = new JSONObject();
-                o.put("id", s.id);
-                o.put("title", text(s.title));
-                o.put("artist", text(s.artist));
-                o.put("album", text(s.album));
-                o.put("album_artist", text(s.albumArtist));
-                o.put("path", text(s.path));
-                o.put("duration", s.durationMs);
-                o.put("track", s.track);
-                o.put("disc", s.disc);
-                o.put("year", s.year);
-                o.put("added", s.dateAddedMs);
-                arr.put(o);
+            SharedPreferences.Editor editor = prefs.edit();
+            if (queueDirty) {
+                JSONArray arr = new JSONArray();
+                for (Song s : queue) {
+                    JSONObject o = new JSONObject();
+                    o.put("id", s.id);
+                    o.put("title", text(s.title));
+                    o.put("artist", text(s.artist));
+                    o.put("album", text(s.album));
+                    o.put("album_artist", text(s.albumArtist));
+                    o.put("path", text(s.path));
+                    o.put("duration", s.durationMs);
+                    o.put("track", s.track);
+                    o.put("disc", s.disc);
+                    o.put("year", s.year);
+                    o.put("added", s.dateAddedMs);
+                    arr.put(o);
+                }
+                editor.putString("session_queue", arr.toString());
+                queueDirty = false;
             }
-            prefs.edit()
-                    .putString("session_queue", arr.toString())
-                    .putInt("session_index", index)
+            editor.putInt("session_index", index)
                     .putInt("session_position", position())
                     .putBoolean("shuffle", shuffle)
                     .putInt("repeat", repeat)
@@ -2188,6 +2276,7 @@ public class MusicService extends MediaBrowserServiceCompat {
                 }
             }
             queue.addAll(repaired);
+            queueDirty = false;
             index = Math.max(0, Math.min(newIndex, queue.size() - 1));
             resetShuffleState();
             pendingSeekMs = Math.max(0, prefs.getInt("session_position", 0));
@@ -2212,7 +2301,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         i.putExtra(EXTRA_ACCENT, accent);
         i.putExtra("crossfading", crossfading);
         sendBroadcast(i);
-        if (System.currentTimeMillis() - lastStateSaveMs > 2000) saveState();
+        if (System.currentTimeMillis() - lastStateSaveMs > 10000) saveState();
     }
 
     private void notifyWidget() {
@@ -2264,6 +2353,7 @@ public class MusicService extends MediaBrowserServiceCompat {
     @Override public void onDestroy() {
         saveState();
         handler.removeCallbacks(tick);
+        stopFocusMonitor();
         unregisterAudioWatchers();
         cancelCrossfade();
         try { session.release(); } catch (Exception ignored) {}

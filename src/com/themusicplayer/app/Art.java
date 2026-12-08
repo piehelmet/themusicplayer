@@ -1,6 +1,7 @@
 package com.themusicplayer.app;
 
 import android.content.Context;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -9,9 +10,13 @@ import android.graphics.Paint;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.media.MediaMetadataRetriever;
+import android.net.Uri;
+import android.os.Environment;
+import android.provider.DocumentsContract;
 import android.util.LruCache;
 
 import java.io.File;
+import java.io.InputStream;
 
 /** Embedded album art loader with a small memory cache and colour extraction. */
 public final class Art {
@@ -23,6 +28,7 @@ public final class Art {
             "folder.jpg", "Folder.jpg", "cover.jpg", "Cover.jpg", "front.jpg", "Front.jpg",
             "albumart.jpg", "AlbumArt.jpg", "album.jpg", "folder.png", "cover.png"
     };
+    private static Uri artTreeUri;
 
     private Art() {}
 
@@ -44,24 +50,44 @@ public final class Art {
         } finally {
             try { mmr.release(); } catch (Exception ignored) {}
         }
-        if (art == null) art = folderArt(song);
+        if (art == null) art = folderArt(context, song);
         if (art == null) art = placeholder(song);
         CACHE.put(song.path, art);
         return art;
     }
 
+    /** Enables SAF folder artwork; null clears it. */
+    public static void setTreeUri(Uri uri) {
+        artTreeUri = uri;
+        clearFolderCache();
+    }
+
     /**
-     * folder.jpg / cover.jpg fallback. Scoped storage on Android 13+ blocks direct
-     * image reads with only the audio permission, so this works on Android 12 and
-     * older; newer devices fall back to the themed placeholder.
+     * folder.jpg / cover.jpg fallback. Tries a direct read (works on Android 12 and
+     * older) then the user-selected SAF tree, which works under scoped storage.
      */
-    private static Bitmap folderArt(Song song) {
+    private static Bitmap folderArt(Context context, Song song) {
         File dir = new File(song.path).getParentFile();
         if (dir == null) return null;
         String key = dir.getAbsolutePath();
         Bitmap hit = FOLDER.get(key);
         if (hit != null) return hit;
         if (Boolean.FALSE.equals(FOLDER_CHECKED.get(key))) return null;
+
+        Bitmap bitmap = directCover(dir);
+        if (bitmap == null && context != null && artTreeUri != null) {
+            bitmap = treeCover(context, dir);
+        }
+        if (bitmap != null) {
+            FOLDER.put(key, bitmap);
+            FOLDER_CHECKED.put(key, Boolean.TRUE);
+            return bitmap;
+        }
+        FOLDER_CHECKED.put(key, Boolean.FALSE);
+        return null;
+    }
+
+    private static Bitmap directCover(File dir) {
         for (String name : FOLDER_NAMES) {
             File file = new File(dir, name);
             if (!file.isFile()) continue;
@@ -69,14 +95,65 @@ public final class Art {
                 BitmapFactory.Options opts = new BitmapFactory.Options();
                 opts.inSampleSize = 2;
                 Bitmap bitmap = BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
-                if (bitmap != null) {
-                    FOLDER.put(key, bitmap);
-                    FOLDER_CHECKED.put(key, Boolean.TRUE);
-                    return bitmap;
-                }
+                if (bitmap != null) return bitmap;
             } catch (Exception ignored) {}
         }
-        FOLDER_CHECKED.put(key, Boolean.FALSE);
+        return null;
+    }
+
+    private static Bitmap treeCover(Context context, File dir) {
+        Uri tree = artTreeUri;
+        if (tree == null) return null;
+        try {
+            String docId = DocumentsContract.getTreeDocumentId(tree);
+            String[] volumeAndPath = docId.split(":", 2);
+            String volume = volumeAndPath[0];
+            String treePath = volumeAndPath.length > 1 ? volumeAndPath[1] : "";
+            String root = "primary".equals(volume)
+                    ? Environment.getExternalStorageDirectory().getAbsolutePath()
+                    : "/storage/" + volume;
+            String fullTree = root + (treePath.isEmpty() ? "" : "/" + treePath);
+            String path = dir.getAbsolutePath();
+            if (!path.equals(fullTree) && !path.startsWith(fullTree + "/")) return null;
+
+            String current = docId;
+            if (!path.equals(fullTree)) {
+                String relative = path.substring(fullTree.length() + 1);
+                for (String segment : relative.split("/")) {
+                    current = findChild(context, tree, current, segment);
+                    if (current == null) return null;
+                }
+            }
+            for (String name : FOLDER_NAMES) {
+                String cover = findChild(context, tree, current, name);
+                if (cover == null) continue;
+                Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, cover);
+                try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+                    if (in == null) continue;
+                    BitmapFactory.Options opts = new BitmapFactory.Options();
+                    opts.inSampleSize = 2;
+                    Bitmap bitmap = BitmapFactory.decodeStream(in, null, opts);
+                    if (bitmap != null) return bitmap;
+                } catch (Exception ignored) {}
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private static String findChild(Context context, Uri tree, String parentDocId, String name) {
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentDocId);
+        String[] projection = {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME
+        };
+        try (Cursor cursor = context.getContentResolver().query(children, projection,
+                null, null, null)) {
+            if (cursor == null) return null;
+            while (cursor.moveToNext()) {
+                String display = cursor.getString(1);
+                if (display != null && display.equalsIgnoreCase(name)) return cursor.getString(0);
+            }
+        } catch (Exception ignored) {}
         return null;
     }
 

@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.6** (latest) — library housekeeping: automatic library refresh, background scans, full JSON backup/restore (settings, EQ/channels, playlists, favourites, history, bookmarks), filename relinking for moved tracks, and a “duck short prompts” audio-focus option; folder.jpg/cover.jpg art where Android still allows direct image reads
+- **v6.7** (latest) — battery and interruptions: the 250 ms playback tick stops when paused, session state no longer rewrites the whole queue every two seconds, **Auto-resume after other audio** is a first-class option, and folder.jpg/cover.jpg art is read through a one-time SAF folder picker on modern Android
+- **v6.6** — library housekeeping: automatic library refresh, background scans, full JSON backup/restore (settings, EQ/channels, playlists, favourites, history, bookmarks), filename relinking for moved tracks, and a “duck short prompts” audio-focus option; folder.jpg/cover.jpg art where Android still allows direct image reads
 - **v6.5.1** — versioned builds: the APK reports the release version (`6.5.1`, `versionCode 60501`), About shows it, and every future tag gets a higher version code so updates install cleanly
 - **v6.5** — **audio toolkit**: a 10-band equalizer with preamp and soft limiter, headphone crossfeed, mono/channel swap, skip silence, A–B repeat, per-track bookmarks, and R128 gain tags for Opus/OGG
 - **v6.4** — **gapless playback** when crossfade is off: the next track is preloaded into the same ExoPlayer playlist so album and queue tracks join without silence. Voice search also understands albums and artists now (“play the album Test Album”), and “play music” starts the library
@@ -74,7 +75,7 @@ suffix (for example `6.5.1-dev`).
 - Staggered list entrance animations, springy chip/button feedback and smooth accent crossfades
 - Search is debounced, and group counts, artwork, row backgrounds and text keys are cached so filtering and scrolling stay responsive
 - Original echo-into-play launcher icon (adaptive on Android 8+, hand-drawn vectors/PNG for older devices)
-- Cover art from embedded tags with generated colour-themed placeholders, plus folder.jpg/cover.jpg on Android 12 and older (newer scoped storage blocks direct image reads without extra permissions)
+- Cover art from embedded tags with generated colour-themed placeholders, plus folder.jpg/cover.jpg through a one-time SAF folder picker on modern Android (or direct file reads on Android 12 and older)
 
 ### Playback engine
 - **Media3 / ExoPlayer** engine: the queue, crossfade, ReplayGain, speed and effects all run on ExoPlayer, with a small PCM processor providing stereo balance
@@ -91,6 +92,7 @@ suffix (for example `6.5.1-dev`).
 - **Headphone crossfeed**, mono downmix and left/right swap, and optional **skip silence**
 - **A–B repeat** and per-track **bookmarks** from the ⋯ menu; bookmarks resume automatically when a track starts
 - Optional **duck short prompts**: navigation and notification sounds lower the music instead of pausing it, with normal pause on sustained focus loss
+- **Resume after other audio** (on by default): if another app takes focus, playback pauses, waits while that source is active, and resumes when it stops — transient losses still resume immediately
 - Sleep timer with a 5-second fade-out, plus an **end of track** stop option; app volume with ReplayGain-aware scaling
 - Background foreground-service playback, notification controls, MediaSession + hardware keys
 
@@ -141,6 +143,7 @@ removes a single entry, and the ⋯ menu offers **Clear history**.
 - Row artwork is decoded on a two-thread executor and delivered to recycled views only if the
   view still represents the same path, avoiding main-thread `MediaMetadataRetriever` stalls while scrolling.
 - Library scans run on a single background executor; a debounced `ContentObserver` refreshes after MediaStore changes.
+- The 250 ms playback tick stops when paused, and the full queue is serialized only when it changes (position saves every 10 s, plus pause/stop/destroy).
 
 ## Build
 

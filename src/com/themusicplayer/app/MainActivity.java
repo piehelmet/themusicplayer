@@ -94,6 +94,7 @@ public class MainActivity extends Activity {
     private static final int REQ_IMPORT = 12;
     private static final int REQ_EXPORT_M3U = 13;
     private static final int REQ_IMPORT_M3U = 14;
+    private static final int REQ_ART_TREE = 15;
     private static final String[] SORT_NAMES = {"Title", "Artist", "Album", "Duration", "Folder"};
     private static final String[] TABS = {"Songs", "Albums", "Artists", "Genres", "Folders",
             "Playlists", "Queue", "Favorites", "Recent", "Top", "Smart", "Lyrics", "History"};
@@ -202,6 +203,10 @@ public class MainActivity extends Activity {
         history = new History(this);
         favorites = new Favorites(this);
         settings = getSharedPreferences("tmp_settings", MODE_PRIVATE);
+        String savedArtTree = settings.getString("art_tree_uri", "");
+        if (savedArtTree != null && !savedArtTree.isEmpty()) {
+            try { Art.setTreeUri(Uri.parse(savedArtTree)); } catch (Exception ignored) {}
+        }
         Theme.set(settings.getInt("theme", Theme.OBSIDIAN));
         Theme.loadFonts(this);
         currentAccent = Theme.baseAccent();
@@ -2071,9 +2076,11 @@ public class MainActivity extends Activity {
         m.add("Fade length");
         m.add("ReplayGain: " + (service != null && service.replayGain() ? "on" : "off"));
         m.add("Duck short prompts: " + (service != null && service.duckPrompts() ? "on" : "off"));
+        m.add("Resume after other audio: " + (service != null && service.resumeAfterLoss() ? "on" : "off"));
         m.add("ReplayGain mode: "
                 + (service != null && service.replayGainAlbumMode() ? "album" : "track"));
         m.add("Excluded folders");
+        m.add("Folder artwork");
         m.add("Export playlist (M3U)");
         m.add("Import playlist (M3U)");
         m.add("Backup to file");
@@ -2102,6 +2109,12 @@ public class MainActivity extends Activity {
                     service.setDuckPrompts(duck);
                     toast(duck ? "Ducking navigation prompts" : "Pausing for other audio");
                 }
+            } else if (t.startsWith("Resume after other audio")) {
+                if (service != null) {
+                    boolean resume = !service.resumeAfterLoss();
+                    service.setResumeAfterLoss(resume);
+                    toast(resume ? "Will resume after other audio" : "Will stay paused");
+                }
             } else if (t.startsWith("ReplayGain")) {
                 if (service != null) { service.setReplayGain(!service.replayGain()); toast(t); }
             } else switch (t) {
@@ -2129,6 +2142,7 @@ public class MainActivity extends Activity {
                 case "Balance": askBalance(); break;
                 case "Fade length": askFade(); break;
                 case "Excluded folders": chooseExcluded(); break;
+                case "Folder artwork": chooseArtTree(); break;
                 case "Export playlist (M3U)": showExportM3u(); break;
                 case "Import playlist (M3U)": importM3u(); break;
                 case "Backup to file": backupToFile(); break;
@@ -2738,6 +2752,32 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void chooseArtTree() {
+        String saved = settings.getString("art_tree_uri", "");
+        if (saved != null && !saved.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("Folder artwork")
+                    .setItems(new String[]{"Choose folder", "Clear"}, (d, w) -> {
+                        if (w == 0) {
+                            startArtTreePicker();
+                        } else {
+                            settings.edit().remove("art_tree_uri").apply();
+                            Art.setTreeUri(null);
+                            loadLibrary();
+                            toast("Folder artwork cleared");
+                        }
+                    }).show();
+        } else {
+            startArtTreePicker();
+        }
+    }
+
+    private void startArtTreePicker() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, REQ_ART_TREE);
+    }
+
     private void restartAfterRestore() {
         try { stopService(new Intent(this, MusicService.class)); } catch (Exception ignored) {}
         Intent restart = new Intent(this, MainActivity.class);
@@ -2883,6 +2923,15 @@ public class MainActivity extends Activity {
                             }
                         })
                         .setNegativeButton("Cancel", null).show();
+            } else if (req == REQ_ART_TREE) {
+                try {
+                    getContentResolver().takePersistableUriPermission(uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (Exception ignored) {}
+                settings.edit().putString("art_tree_uri", uri.toString()).apply();
+                Art.setTreeUri(uri);
+                loadLibrary();
+                toast("Folder artwork enabled");
             } else if (req == REQ_EXPORT_M3U) {
                 if (pendingExportSongs == null) return;
                 try (OutputStream os = getContentResolver().openOutputStream(uri)) {
