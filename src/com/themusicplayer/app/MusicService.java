@@ -13,6 +13,7 @@ import android.graphics.Bitmap;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
 import android.media.audiofx.BassBoost;
 import android.media.audiofx.LoudnessEnhancer;
 import android.net.Uri;
@@ -160,10 +161,14 @@ public class MusicService extends MediaBrowserServiceCompat {
     private boolean resumeAfterLossPref = true;
     private boolean resumeAfterFocusLoss = false;
     private boolean resumeQuietConfirmed = false;
+    private boolean silentFocus = false;
     private int focusResumeAttempts = 0;
     private long lastPlayCallMs = 0;
     private final Runnable focusResumeRetry = this::tryResumeAfterFocusLoss;
     private final Runnable resumeConfirm = this::confirmResumeAfterFocusLoss;
+    private final Runnable silentFocusCheck = this::checkSilentFocus;
+    private AudioManager.AudioPlaybackCallback playbackCallback;
+    private boolean playbackCallbackRegistered;
 
     /** Pause as soon as another app takes over audio output; resume later when configured. */
     private final AudioManager.OnAudioFocusChangeListener focusListener =
@@ -172,6 +177,7 @@ public class MusicService extends MediaBrowserServiceCompat {
                     if (change == AudioManager.AUDIOFOCUS_GAIN
                             || change == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
                             || change == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK) {
+                        clearSilentFocus();
                         focusGranted = true;
                         ducked = false;
                         applyVolume();
@@ -190,15 +196,22 @@ public class MusicService extends MediaBrowserServiceCompat {
                     } else if (change == AudioManager.AUDIOFOCUS_LOSS) {
                         focusGranted = false;
                         boolean wasPlaying = isPlaying();
-                        pause();
                         resumeOnFocusGain = false;
                         ducked = false;
-                        // Pause even if isPlaying() is momentarily false while preparing,
-                        // so a competing source can never be talked over.
                         abandonFocus();
-                        if (wasPlaying && resumeAfterLossPref) armFocusResume();
+                        if (wasPlaying && !inCall() && Build.VERSION.SDK_INT >= 26) {
+                            // Muted feeds and preparers grab focus before any sound.
+                            // Keep playing unless an actual playback appears.
+                            beginSilentFocusWatch();
+                        } else {
+                            // Pause even if isPlaying() is momentarily false while
+                            // preparing, so a competing source is never talked over.
+                            pause();
+                            if (wasPlaying && resumeAfterLossPref) armFocusResume();
+                        }
                     } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
                             || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                        clearSilentFocus();
                         focusGranted = false;
                         boolean wasPlaying = isPlaying();
                         if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
@@ -215,6 +228,97 @@ public class MusicService extends MediaBrowserServiceCompat {
                     }
                 }
             };
+
+    /** Watches for real audio starting after a silent focus grab. */
+    @android.annotation.TargetApi(26)
+    private void registerPlaybackWatcher() {
+        if (Build.VERSION.SDK_INT < 26 || audioManager == null) return;
+        try {
+            playbackCallback = new AudioManager.AudioPlaybackCallback() {
+                @Override public void onPlaybackConfigChanged(
+                        List<AudioPlaybackConfiguration> configs) {
+                    int playing = mediaPlaybacks(configs);
+                    if (silentFocus && playing > 1) {
+                        onOtherAudioStarted();
+                    } else if (resumeAfterFocusLoss && playing == 0) {
+                        // The other source went quiet; check for silence right away.
+                        handler.removeCallbacks(focusResumeRetry);
+                        handler.postDelayed(focusResumeRetry, 200);
+                    }
+                }
+            };
+            audioManager.registerAudioPlaybackCallback(playbackCallback, handler);
+            playbackCallbackRegistered = true;
+        } catch (Exception e) {
+            playbackCallback = null;
+        }
+    }
+
+    @android.annotation.TargetApi(26)
+    private void unregisterPlaybackWatcher() {
+        if (!playbackCallbackRegistered || audioManager == null || playbackCallback == null) return;
+        try { audioManager.unregisterAudioPlaybackCallback(playbackCallback); } catch (Exception ignored) {}
+        playbackCallbackRegistered = false;
+        playbackCallback = null;
+    }
+
+    /** A muted feed can hold focus without output; keep playing until sound appears. */
+    private void beginSilentFocusWatch() {
+        silentFocus = true;
+        handler.removeCallbacks(silentFocusCheck);
+        handler.postDelayed(silentFocusCheck, 300);
+    }
+
+    private void clearSilentFocus() {
+        silentFocus = false;
+        handler.removeCallbacks(silentFocusCheck);
+    }
+
+    private void checkSilentFocus() {
+        if (!silentFocus) return;
+        if (!isPlaying()) {
+            clearSilentFocus();
+            return;
+        }
+        if (activeMediaPlaybacks() > 1) onOtherAudioStarted();
+    }
+
+    private void onOtherAudioStarted() {
+        if (!silentFocus) return;
+        clearSilentFocus();
+        pause();
+        if (resumeAfterLossPref) armFocusResume();
+    }
+
+    private static int mediaPlaybacks(List<AudioPlaybackConfiguration> configs) {
+        if (configs == null) return 0;
+        int count = 0;
+        for (AudioPlaybackConfiguration config : configs) {
+            if (config == null) continue;
+            AudioAttributes attrs = config.getAudioAttributes();
+            int usage = attrs == null ? AudioAttributes.USAGE_UNKNOWN : attrs.getUsage();
+            if (usage == AudioAttributes.USAGE_MEDIA || usage == AudioAttributes.USAGE_GAME
+                    || usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
+                    || usage == AudioAttributes.USAGE_UNKNOWN) count++;
+        }
+        return count;
+    }
+
+    @android.annotation.TargetApi(26)
+    private int activeMediaPlaybacks() {
+        if (audioManager == null) return -1;
+        try {
+            return mediaPlaybacks(audioManager.getActivePlaybackConfigurations());
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    private boolean inCall() {
+        if (audioManager == null) return false;
+        int mode = audioManager.getMode();
+        return mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION;
+    }
 
     /** Pauses when headphones are unplugged, so audio never leaks through the speaker. */
     private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
@@ -444,6 +548,7 @@ public class MusicService extends MediaBrowserServiceCompat {
 
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         registerAudioWatchers();
+        registerPlaybackWatcher();
         player = newPlayer(true);
         session = new MediaSession.Builder(this, new SessionPlayer(player))
                 .setId("TheMusicPlayer")
@@ -525,7 +630,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         focusResumeAttempts = 0;
         handler.removeCallbacks(focusResumeRetry);
         handler.removeCallbacks(resumeConfirm);
-        handler.postDelayed(focusResumeRetry, 1500);
+        handler.postDelayed(focusResumeRetry, 600);
     }
 
     private void tryResumeAfterFocusLoss() {
@@ -544,13 +649,13 @@ public class MusicService extends MediaBrowserServiceCompat {
             // Confirm the silence: a buffering gap or track change in the other
             // app must not make us jump in for a second and get pushed out again.
             resumeQuietConfirmed = true;
-            scheduleFocusRetry(1200);
+            scheduleFocusRetry(350);
             return;
         }
         if (requestFocus()) {
             // Give the other app a moment to take focus back before we start.
             handler.removeCallbacks(resumeConfirm);
-            handler.postDelayed(resumeConfirm, 900);
+            handler.postDelayed(resumeConfirm, 250);
         } else {
             scheduleFocusRetry();
         }
@@ -569,7 +674,7 @@ public class MusicService extends MediaBrowserServiceCompat {
 
     private void scheduleFocusRetry() {
         // Watch closely around the interruption, then back off.
-        scheduleFocusRetry(focusResumeAttempts <= 8 ? 1500 : 5000);
+        scheduleFocusRetry(focusResumeAttempts <= 12 ? 800 : 5000);
     }
 
     private void scheduleFocusRetry(long delayMs) {
@@ -1761,6 +1866,7 @@ public class MusicService extends MediaBrowserServiceCompat {
 
     public void play() {
         stopFocusMonitor();
+        clearSilentFocus();
         resumeOnFocusGain = false;
         sleepFading = false;
         fadeScale = 1f;
@@ -1788,6 +1894,7 @@ public class MusicService extends MediaBrowserServiceCompat {
 
     public void pause() {
         stopFocusMonitor();
+        clearSilentFocus();
         resumeOnFocusGain = false;
         sleepFading = false;
         cancelCrossfade();
@@ -2421,6 +2528,8 @@ public class MusicService extends MediaBrowserServiceCompat {
         saveState();
         handler.removeCallbacks(tick);
         stopFocusMonitor();
+        clearSilentFocus();
+        unregisterPlaybackWatcher();
         unregisterAudioWatchers();
         cancelCrossfade();
         try { session.release(); } catch (Exception ignored) {}
