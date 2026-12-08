@@ -222,6 +222,7 @@ public class MusicService extends MediaBrowserServiceCompat {
     private int pendingSeekMs;
     private long lastStateSaveMs;
     private boolean queueDirty = true;
+    private boolean uiVisible;
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -249,8 +250,8 @@ public class MusicService extends MediaBrowserServiceCompat {
             // State is broadcast every 500 ms instead of every tick; explicit user
             // actions still broadcast immediately. Widget work only happens if one exists.
             tickCount++;
+            if (isPlaying() && !wakeLock.isHeld()) wakeLock.acquire(10 * 60 * 1000L);
             if (tickCount % 2 == 0) broadcast();
-            if (tickCount % 4 == 0) notifyWidget();
             if (needsTicker()) handler.postDelayed(this, 250);
             else tickerRunning = false;
         }
@@ -2170,6 +2171,12 @@ public class MusicService extends MediaBrowserServiceCompat {
         saveState();
     }
 
+    /** Position broadcasts only matter while the library screen can receive them. */
+    public void setUiVisible(boolean visible) {
+        uiVisible = visible;
+        if (visible) broadcast();
+    }
+
     private void saveState() {
         if (prefs == null) return;
         lastStateSaveMs = System.currentTimeMillis();
@@ -2291,6 +2298,9 @@ public class MusicService extends MediaBrowserServiceCompat {
     }
 
     private void broadcast() {
+        if (System.currentTimeMillis() - lastStateSaveMs > 10000) saveState();
+        // Nobody listened to these while the library screen was in the background.
+        if (!uiVisible) return;
         Intent i = new Intent(UPDATE).setPackage(getPackageName());
         i.putExtra("playing", isPlaying());
         i.putExtra("position", position());
@@ -2301,7 +2311,6 @@ public class MusicService extends MediaBrowserServiceCompat {
         i.putExtra(EXTRA_ACCENT, accent);
         i.putExtra("crossfading", crossfading);
         sendBroadcast(i);
-        if (System.currentTimeMillis() - lastStateSaveMs > 10000) saveState();
     }
 
     private void notifyWidget() {

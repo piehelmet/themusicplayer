@@ -182,6 +182,7 @@ public class MainActivity extends Activity {
     private final ServiceConnection connection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
             service = ((MusicService.LocalBinder) binder).getService();
+            service.setUiVisible(true);
             refresh();
         }
         @Override public void onServiceDisconnected(ComponentName name) { service = null; }
@@ -2978,6 +2979,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        if (service != null) service.setUiVisible(true);
         registerLibraryObserver();
         IntentFilter filter = new IntentFilter(MusicService.UPDATE);
         if (Build.VERSION.SDK_INT >= 33)
@@ -2988,7 +2990,10 @@ public class MainActivity extends Activity {
 
     @Override protected void onStop() {
         saveUiState();
-        if (service != null) service.saveStateNow();
+        if (service != null) {
+            service.setUiVisible(false);
+            service.saveStateNow();
+        }
         unregisterLibraryObserver();
         unregisterReceiver(updateReceiver);
         super.onStop();

@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.7** (latest) — battery and interruptions: the 250 ms playback tick stops when paused, session state no longer rewrites the whole queue every two seconds, **Auto-resume after other audio** is a first-class option, and folder.jpg/cover.jpg art is read through a one-time SAF folder picker on modern Android
+- **v6.7.1** (latest) - efficiency follow-up: playback position broadcasts stop while the library screen is in the background, the playback wake lock renews for long sessions, and idle ticks/widget work are reduced further
+- **v6.7** - battery and interruptions: the 250 ms playback tick stops when paused, session state no longer rewrites the whole queue every two seconds, **Auto-resume after other audio** is a first-class option, and folder.jpg/cover.jpg art is read through a one-time SAF folder picker on modern Android
 - **v6.6** — library housekeeping: automatic library refresh, background scans, full JSON backup/restore (settings, EQ/channels, playlists, favourites, history, bookmarks), filename relinking for moved tracks, and a “duck short prompts” audio-focus option; folder.jpg/cover.jpg art where Android still allows direct image reads
 - **v6.5.1** — versioned builds: the APK reports the release version (`6.5.1`, `versionCode 60501`), About shows it, and every future tag gets a higher version code so updates install cleanly
 - **v6.5** — **audio toolkit**: a 10-band equalizer with preamp and soft limiter, headphone crossfeed, mono/channel swap, skip silence, A–B repeat, per-track bookmarks, and R128 gain tags for Opus/OGG
@@ -143,7 +144,7 @@ removes a single entry, and the ⋯ menu offers **Clear history**.
 - Row artwork is decoded on a two-thread executor and delivered to recycled views only if the
   view still represents the same path, avoiding main-thread `MediaMetadataRetriever` stalls while scrolling.
 - Library scans run on a single background executor; a debounced `ContentObserver` refreshes after MediaStore changes.
-- The 250 ms playback tick stops when paused, and the full queue is serialized only when it changes (position saves every 10 s, plus pause/stop/destroy).
+- The 250 ms playback tick stops when paused, the full queue is serialized only when it changes, and position broadcasts run only while the library screen is visible; state saves every 10 s plus pause/stop/destroy.
 
 ## Build
 
