@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.7.1** (latest) - efficiency follow-up: playback position broadcasts stop while the library screen is in the background, the playback wake lock renews for long sessions, and idle ticks/widget work are reduced further
+- **v6.7.2** (latest) - interruption fix: auto-resume waits for confirmed silence and verifies focus is stable before starting, so it no longer starts and instantly stops when the other app hands focus back; spurious "audio becoming noisy" broadcasts right after a start are ignored, and a refused foreground restart can no longer take playback down with it
+- **v6.7.1** - efficiency follow-up: playback position broadcasts stop while the library screen is in the background, the playback wake lock renews for long sessions, and idle ticks/widget work are reduced further
 - **v6.7** - battery and interruptions: the 250 ms playback tick stops when paused, session state no longer rewrites the whole queue every two seconds, **Auto-resume after other audio** is a first-class option, and folder.jpg/cover.jpg art is read through a one-time SAF folder picker on modern Android
 - **v6.6** — library housekeeping: automatic library refresh, background scans, full JSON backup/restore (settings, EQ/channels, playlists, favourites, history, bookmarks), filename relinking for moved tracks, and a “duck short prompts” audio-focus option; folder.jpg/cover.jpg art where Android still allows direct image reads
 - **v6.5.1** — versioned builds: the APK reports the release version (`6.5.1`, `versionCode 60501`), About shows it, and every future tag gets a higher version code so updates install cleanly
@@ -93,7 +94,7 @@ suffix (for example `6.5.1-dev`).
 - **Headphone crossfeed**, mono downmix and left/right swap, and optional **skip silence**
 - **A–B repeat** and per-track **bookmarks** from the ⋯ menu; bookmarks resume automatically when a track starts
 - Optional **duck short prompts**: navigation and notification sounds lower the music instead of pausing it, with normal pause on sustained focus loss
-- **Resume after other audio** (on by default): if another app takes focus, playback pauses, waits while that source is active, and resumes when it stops — transient losses still resume immediately
+- **Resume after other audio** (on by default): if another app takes focus, playback pauses, waits until that source has been quiet for a moment, confirms it still has focus, and then resumes — transient prompts still resume immediately
 - Sleep timer with a 5-second fade-out, plus an **end of track** stop option; app volume with ReplayGain-aware scaling
 - Background foreground-service playback, notification controls, MediaSession + hardware keys
 

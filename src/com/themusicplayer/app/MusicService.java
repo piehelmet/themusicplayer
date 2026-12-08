@@ -159,10 +159,13 @@ public class MusicService extends MediaBrowserServiceCompat {
     private boolean ducked = false;
     private boolean resumeAfterLossPref = true;
     private boolean resumeAfterFocusLoss = false;
+    private boolean resumeQuietConfirmed = false;
     private int focusResumeAttempts = 0;
+    private long lastPlayCallMs = 0;
     private final Runnable focusResumeRetry = this::tryResumeAfterFocusLoss;
+    private final Runnable resumeConfirm = this::confirmResumeAfterFocusLoss;
 
-    /** Pause as soon as another app takes over audio output. Permanent losses never auto-resume. */
+    /** Pause as soon as another app takes over audio output; resume later when configured. */
     private final AudioManager.OnAudioFocusChangeListener focusListener =
             new AudioManager.OnAudioFocusChangeListener() {
                 @Override public void onAudioFocusChange(int change) {
@@ -171,8 +174,15 @@ public class MusicService extends MediaBrowserServiceCompat {
                             || change == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK) {
                         focusGranted = true;
                         ducked = false;
-                        stopFocusMonitor();
                         applyVolume();
+                        if (resumeAfterFocusLoss && !isPlaying()) {
+                            // A delayed grant can arrive long after the loss.
+                            handler.removeCallbacks(focusResumeRetry);
+                            handler.removeCallbacks(resumeConfirm);
+                            handler.postDelayed(resumeConfirm, 600);
+                        } else {
+                            stopFocusMonitor();
+                        }
                         if (resumeOnFocusGain) {
                             resumeOnFocusGain = false;
                             play();
@@ -209,7 +219,11 @@ public class MusicService extends MediaBrowserServiceCompat {
     /** Pauses when headphones are unplugged, so audio never leaks through the speaker. */
     private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) pause();
+            if (!AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) return;
+            // Some devices send this while the output route is still settling right
+            // after playback starts; don't let that kill an otherwise valid start.
+            if (System.currentTimeMillis() - lastPlayCallMs < 1500) return;
+            pause();
         }
     };
 
@@ -507,8 +521,10 @@ public class MusicService extends MediaBrowserServiceCompat {
     /** Arm a resume attempt for after another app stops; only runs while paused. */
     private void armFocusResume() {
         resumeAfterFocusLoss = true;
+        resumeQuietConfirmed = false;
         focusResumeAttempts = 0;
         handler.removeCallbacks(focusResumeRetry);
+        handler.removeCallbacks(resumeConfirm);
         handler.postDelayed(focusResumeRetry, 1500);
     }
 
@@ -518,27 +534,55 @@ public class MusicService extends MediaBrowserServiceCompat {
             stopFocusMonitor();
             return;
         }
-        if (audioManager != null && audioManager.isMusicActive()) {
+        boolean musicActive = audioManager != null && audioManager.isMusicActive();
+        if (musicActive) {
+            resumeQuietConfirmed = false;
             scheduleFocusRetry();
             return;
         }
+        if (!resumeQuietConfirmed) {
+            // Confirm the silence: a buffering gap or track change in the other
+            // app must not make us jump in for a second and get pushed out again.
+            resumeQuietConfirmed = true;
+            scheduleFocusRetry(1200);
+            return;
+        }
         if (requestFocus()) {
-            stopFocusMonitor();
-            play();
+            // Give the other app a moment to take focus back before we start.
+            handler.removeCallbacks(resumeConfirm);
+            handler.postDelayed(resumeConfirm, 900);
         } else {
             scheduleFocusRetry();
         }
     }
 
+    private void confirmResumeAfterFocusLoss() {
+        if (!resumeAfterFocusLoss) return;
+        if (!focusGranted || (audioManager != null && audioManager.isMusicActive())) {
+            resumeQuietConfirmed = false;
+            scheduleFocusRetry(1500);
+            return;
+        }
+        stopFocusMonitor();
+        play();
+    }
+
     private void scheduleFocusRetry() {
+        // Watch closely around the interruption, then back off.
+        scheduleFocusRetry(focusResumeAttempts <= 8 ? 1500 : 5000);
+    }
+
+    private void scheduleFocusRetry(long delayMs) {
         if (!resumeAfterFocusLoss) return;
         handler.removeCallbacks(focusResumeRetry);
-        handler.postDelayed(focusResumeRetry, 5000);
+        handler.postDelayed(focusResumeRetry, delayMs);
     }
 
     private void stopFocusMonitor() {
         resumeAfterFocusLoss = false;
+        resumeQuietConfirmed = false;
         handler.removeCallbacks(focusResumeRetry);
+        handler.removeCallbacks(resumeConfirm);
     }
 
     /** Creates a Media3 player with a balance processor wired into its audio sink. */
@@ -665,13 +709,14 @@ public class MusicService extends MediaBrowserServiceCompat {
         pendingSeekMs = 0;
         applyVolume();
         if (autoPlayOnReady && focusGranted) {
+            lastPlayCallMs = System.currentTimeMillis();
             try { player.play(); } catch (Exception ignored) {}
             applySpeed(player);
             ensureTicker();
             if (!wakeLock.isHeld()) wakeLock.acquire(10 * 60 * 1000L);
             if (song != null) history.record(song);
             markShuffleStarted();
-            startForeground(NOTIFICATION_ID, notification());
+            showForegroundNotification();
         }
         if (song != null) accent = Art.accent(Art.get(this, song));
         notifyWidget();
@@ -1472,7 +1517,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         addWindowNext();
         applyVolume();
         applySpeed(player);
-        startForeground(NOTIFICATION_ID, notification());
+        showForegroundNotification();
         notifyWidget();
         broadcast();
     }
@@ -1559,7 +1604,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         applySpeed(player);
         applyVolume();
         accent = Art.accent(Art.get(this, current()));
-        startForeground(NOTIFICATION_ID, notification());
+        showForegroundNotification();
         notifyWidget();
         broadcast();
     }
@@ -1727,6 +1772,7 @@ public class MusicService extends MediaBrowserServiceCompat {
                 try {
                     applyVolume();
                     if (windowMode()) addWindowNext();
+                    lastPlayCallMs = System.currentTimeMillis();
                     player.play();
                     applySpeed(player);
                     history.touch(current());
@@ -1735,7 +1781,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         }
         if (!wakeLock.isHeld()) wakeLock.acquire(10 * 60 * 1000L);
         ensureTicker();
-        startForeground(NOTIFICATION_ID, notification());
+        showForegroundNotification();
         notifyWidget();
         broadcast();
     }
@@ -2326,6 +2372,18 @@ public class MusicService extends MediaBrowserServiceCompat {
         return PendingIntent.getService(this, action.hashCode(),
                 new Intent(this, MusicService.class).setAction(action),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /** Never let a refused foreground restart take playback down with it. */
+    private void showForegroundNotification() {
+        try {
+            startForeground(NOTIFICATION_ID, notification());
+        } catch (Exception e) {
+            try {
+                NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                if (nm != null) nm.notify(NOTIFICATION_ID, notification());
+            } catch (Exception ignored) {}
+        }
     }
 
     private Notification notification() {
