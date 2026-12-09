@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.8.1** (latest) - **batch tag editing**: multi-select any number of tracks and edit artist, album, album artist, genre, year, track and disc together (blank fields keep each track's value, fields select-all on focus). Edits are stored in the app's library because Android 13+ silently ignores third-party MediaStore tag mutations; they are included in backups
+- **v6.9.0** (latest) - **CUE sheet albums**: after choosing your music folder once (Settings → Library → Music folder), single-file albums with a `.cue` sheet become individual tracks with the sheet's titles, artists, album, year and track numbers. Playback is clipped to each track's range, so next/previous, queueing and gapless transitions work like separate files
+- **v6.8.1** - **batch tag editing**: multi-select any number of tracks and edit artist, album, album artist, genre, year, track and disc together (blank fields keep each track's value, fields select-all on focus). Edits are stored in the app's library because Android 13+ silently ignores third-party MediaStore tag mutations; they are included in backups
 - **v6.8.0** - a dedicated **Settings** screen: playback, audio, library, appearance, tools and backup/restore are grouped into one themed, scrollable panel. The ⋯ menu now keeps just playlist/queue actions, sleep timer, Settings and About
 - **v6.7.4** - library header now shows the total track count next to "Your Library", and it refreshes automatically after scans, additions and removals
 - **v6.7.3** - focus refinements: a silent focus grab (muted feed or a player preparing) no longer pauses playback; real audio appearing still pauses it immediately, and playback resumes within a couple of seconds once that source goes quiet. Calls and transient prompts still pause instantly
@@ -119,6 +120,7 @@ suffix (for example `6.5.1-dev`).
 - **M3U/M3U8 export and M3U/PLS import** for interchanging playlists with other players
 - **Multi-select**: long-press a song or use ⋯ → Select songs, then add to queue, add to a playlist, batch-edit tags, favourite or remove in bulk; **All** selects every visible track
 - **Tag editing**: single tracks and multi-selections can change title, artist, album, album artist, genre, year, track and disc; edits are stored per track in the app library (Android blocks direct file/database tag writes for apps that do not own the files) and survive rescans
+- **CUE sheet albums**: a `.cue` sheet in the selected music folder turns a single-file rip into individual tracks using the sheet's titles, performers, album, year and numbering. Each virtual track carries its own clip range, so playback, seeking, next/previous, the queue and album/artist views behave like separate files; the original whole-file entry is hidden. CUE tracks are read-only (edit the sheet), and bookmarks/tag editing are disabled for them
 - Hide folders from the library
 - Ringtones, alarms, notifications, podcasts, audiobooks and recorder/voice-note files are excluded from library lists automatically
 - Synchronized `.lrc` / `.txt` lyrics with a full lyric pane

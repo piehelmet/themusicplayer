@@ -841,7 +841,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         Song incomingSong = incomingSong();
         incomingFx = createFx(incoming);
         applyFx(incomingFx, incomingSong);
-        if (incomingSong != null) {
+        if (incomingSong != null && !incomingSong.isCue()) {
             int saved = bookmarkFor(incomingSong.path);
             if (saved > 1000 && (incomingSong.durationMs <= 0
                     || saved < incomingSong.durationMs - 1000)) {
@@ -1006,7 +1006,7 @@ public class MusicService extends MediaBrowserServiceCompat {
 
     private MediaBrowserCompat.MediaItem songItem(Song s) {
         MediaDescriptionCompat.Builder d = new MediaDescriptionCompat.Builder()
-                .setMediaId(s.path == null ? "" : s.path)
+                .setMediaId(s.identity() == null ? "" : s.identity())
                 .setTitle(text(s.title == null || s.title.isEmpty() ? s.fileName : s.title))
                 .setSubtitle(text(s.artist == null || s.artist.isEmpty() ? "<unknown>" : s.artist));
         Bitmap icon = iconFor(s.path, s);
@@ -1049,6 +1049,13 @@ public class MusicService extends MediaBrowserServiceCompat {
         List<Song> songs;
         try {
             songs = Library.exclude(Library.load(this), excludedFolders());
+            String tree = getSharedPreferences("tmp_settings", MODE_PRIVATE)
+                    .getString("art_tree_uri", "");
+            if (tree != null && !tree.isEmpty()) {
+                try {
+                    songs = CueLibrary.expand(this, Uri.parse(tree), songs);
+                } catch (Exception ignored) {}
+            }
         } catch (Exception e) {
             songs = new ArrayList<>();
         }
@@ -1082,7 +1089,7 @@ public class MusicService extends MediaBrowserServiceCompat {
 
     private Song findAutoSong(String mediaId) {
         for (Song s : autoSongs()) {
-            if (mediaId.equals(s.path)) return s;
+            if (mediaId.equals(s.identity())) return s;
         }
         return null;
     }
@@ -1448,10 +1455,17 @@ public class MusicService extends MediaBrowserServiceCompat {
                 md.setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER);
             }
         }
-        return new MediaItem.Builder()
+        MediaItem.Builder item = new MediaItem.Builder()
                 .setUri(Uri.fromFile(new File(song.path)))
-                .setMediaMetadata(md.build())
-                .build();
+                .setMediaId(song.identity() == null ? "" : song.identity())
+                .setMediaMetadata(md.build());
+        if (song.isCue()) {
+            item.setClippingConfiguration(new MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(song.cueStartMs)
+                    .setEndPositionMs(song.cueEndMs)
+                    .build());
+        }
+        return item.build();
     }
 
     /** JPEG bytes for the system media card, cached so track changes do not recompress. */
@@ -1490,7 +1504,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         abStartMs = -1;
         abEndMs = -1;
         ensureTicker();
-        if (pendingSeekMs == 0 && autoPlay) {
+        if (pendingSeekMs == 0 && autoPlay && !song.isCue()) {
             int saved = bookmarkFor(song.path);
             if (saved > 1000 && (song.durationMs <= 0 || saved < song.durationMs - 1000)) {
                 pendingSeekMs = saved;
@@ -1601,7 +1615,7 @@ public class MusicService extends MediaBrowserServiceCompat {
             history.record(now);
             markShuffleStarted();
             accent = Art.accent(Art.get(this, now));
-            int saved = bookmarkFor(now.path);
+            int saved = now.isCue() ? -1 : bookmarkFor(now.path);
             if (saved > 1000 && (now.durationMs <= 0 || saved < now.durationMs - 1000)) {
                 try { player.seekTo(saved); } catch (Exception ignored) {}
             }
@@ -2230,7 +2244,7 @@ public class MusicService extends MediaBrowserServiceCompat {
 
     public void saveBookmark() {
         Song s = current();
-        if (s == null || s.path == null) return;
+        if (s == null || s.path == null || s.isCue()) return;
         bookmarks.put(s.path, Math.max(0, position()));
         persistBookmarks();
         broadcast();
@@ -2238,7 +2252,7 @@ public class MusicService extends MediaBrowserServiceCompat {
 
     public void clearBookmark() {
         Song s = current();
-        if (s == null || s.path == null) return;
+        if (s == null || s.path == null || s.isCue()) return;
         bookmarks.remove(s.path);
         persistBookmarks();
         broadcast();
@@ -2246,7 +2260,7 @@ public class MusicService extends MediaBrowserServiceCompat {
 
     public boolean hasBookmark() {
         Song s = current();
-        return s != null && s.path != null && bookmarks.containsKey(s.path);
+        return s != null && s.path != null && !s.isCue() && bookmarks.containsKey(s.path);
     }
 
     public int bookmarkFor(String path) {
@@ -2350,6 +2364,9 @@ public class MusicService extends MediaBrowserServiceCompat {
                     o.put("disc", s.disc);
                     o.put("year", s.year);
                     o.put("added", s.dateAddedMs);
+                    o.put("cue_start", s.cueStartMs);
+                    o.put("cue_end", s.cueEndMs);
+                    o.put("cue_key", text(s.cueKey));
                     arr.put(o);
                 }
                 editor.putString("session_queue", arr.toString());
@@ -2383,6 +2400,7 @@ public class MusicService extends MediaBrowserServiceCompat {
                 JSONObject o = arr.getJSONObject(i);
                 String path = o.optString("path", "");
                 if (path.isEmpty()) continue;
+                String cueKey = o.optString("cue_key", "");
                 restored.add(new Song(
                         o.optLong("id", -1L),
                         o.optString("title", ""),
@@ -2394,7 +2412,10 @@ public class MusicService extends MediaBrowserServiceCompat {
                         o.optInt("track", 0),
                         o.optInt("disc", 0),
                         o.optInt("year", 0),
-                        o.optLong("added", 0L)));
+                        o.optLong("added", 0L),
+                        o.optLong("cue_start", -1L),
+                        o.optLong("cue_end", -1L),
+                        cueKey.isEmpty() ? null : cueKey));
             }
             if (restored.isEmpty()) return;
             final int savedIndex = Math.max(0,

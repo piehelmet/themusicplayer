@@ -21,14 +21,25 @@ public class Song {
     public final String searchKey;
     public final String albumKey;
     public final String artistKey;
+    /** Start/end range for virtual tracks from a CUE sheet; -1 for normal files. */
+    public final long cueStartMs;
+    public final long cueEndMs;
+    public final String cueKey;
 
     /** Compact constructor used by history/session restore and file intents. */
     public Song(long id, String title, String artist, String album, String path, long durationMs) {
-        this(id, title, artist, album, null, path, durationMs, 0, 0, 0, 0L);
+        this(id, title, artist, album, null, path, durationMs, 0, 0, 0, 0L, -1, -1, null);
     }
 
     public Song(long id, String title, String artist, String album, String albumArtist,
                 String path, long durationMs, int track, int disc, int year, long dateAddedMs) {
+        this(id, title, artist, album, albumArtist, path, durationMs, track, disc, year,
+                dateAddedMs, -1, -1, null);
+    }
+
+    public Song(long id, String title, String artist, String album, String albumArtist,
+                String path, long durationMs, int track, int disc, int year, long dateAddedMs,
+                long cueStartMs, long cueEndMs, String cueKey) {
         this.id = id;
         this.title = title;
         this.artist = artist;
@@ -40,6 +51,9 @@ public class Song {
         this.disc = disc;
         this.year = year;
         this.dateAddedMs = dateAddedMs;
+        this.cueStartMs = cueStartMs;
+        this.cueEndMs = cueEndMs;
+        this.cueKey = cueKey;
         File f = new File(path == null ? "" : path);
         this.fileName = f.getName();
         this.folder = f.getParent() == null ? "/" : f.getParent();
@@ -59,6 +73,11 @@ public class Song {
         String v = value(s).trim();
         return v.isEmpty() ? "<unknown>" : v.toLowerCase(Locale.ROOT);
     }
+
+    /** Stable per-track identity; multiple CUE tracks share one file path. */
+    public String identity() { return cueKey != null ? cueKey : path; }
+
+    public boolean isCue() { return cueStartMs >= 0 && cueEndMs > cueStartMs; }
 
     /** Album artist when tagged, otherwise the track artist. */
     public String albumArtistLabel() {

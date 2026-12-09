@@ -1337,7 +1337,7 @@ public class MainActivity extends Activity {
         addSettingsRow(library, "Excluded folders",
                 hidden == 0 ? "None" : hidden + " hidden", true, this::chooseExcluded);
         String tree = settings.getString("art_tree_uri", "");
-        addSettingsRow(library, "Folder artwork",
+        addSettingsRow(library, "Music folder (art + CUE)",
                 tree == null || tree.isEmpty() ? "Not set" : "Set", true, this::chooseArtTree);
         addSettingsRow(library, "Rescan library", null, true, () -> {
             loadLibrary();
@@ -1364,11 +1364,19 @@ public class MainActivity extends Activity {
         addSettingsRow(tools, "A–B repeat", ready ? abLabel() : "—", true, this::askABRepeat);
         addSettingsRow(tools, "Save bookmark", null, true, () -> {
             if (service == null) return;
+            if (service.current() != null && service.current().isCue()) {
+                toast("Bookmarks aren't available for CUE tracks");
+                return;
+            }
             service.saveBookmark();
             toast("Bookmark saved at " + Library.duration(service.position()));
         });
         addSettingsRow(tools, "Clear bookmark", null, true, () -> {
             if (service == null) return;
+            if (service.current() != null && service.current().isCue()) {
+                toast("Bookmarks aren't available for CUE tracks");
+                return;
+            }
             service.clearBookmark();
             toast("Bookmark cleared");
         });
@@ -1532,6 +1540,12 @@ public class MainActivity extends Activity {
             List<String> genres;
             try {
                 songs = Library.exclude(Library.load(this), excludedFolders());
+                String tree = settings.getString("art_tree_uri", "");
+                if (tree != null && !tree.isEmpty()) {
+                    try {
+                        songs = CueLibrary.expand(this, Uri.parse(tree), songs);
+                    } catch (Exception ignored) {}
+                }
                 genres = Library.genres(this, songs);
             } catch (Exception e) {
                 songs = new ArrayList<>();
@@ -2321,7 +2335,11 @@ public class MainActivity extends Activity {
                 rebuild();
                 return true;
             });
-        m.add("Edit tags").setOnMenuItemClickListener(item -> { editTags(song); return true; });
+        if (!song.isCue())
+            m.add("Edit tags").setOnMenuItemClickListener(item -> {
+                editTags(song);
+                return true;
+            });
         menu.setOnMenuItemClickListener(item -> {
             String title = item.getTitle().toString();
             if (service == null) return true;
@@ -2963,7 +2981,8 @@ public class MainActivity extends Activity {
     private void chooseArtTree() {
         String saved = settings.getString("art_tree_uri", "");
         if (saved != null && !saved.isEmpty()) {
-            new AlertDialog.Builder(this).setTitle("Folder artwork")
+            new AlertDialog.Builder(this).setTitle("Music folder")
+                    .setMessage("Used for folder artwork and .cue album sheets.")
                     .setItems(new String[]{"Choose folder", "Clear"}, (d, w) -> {
                         if (w == 0) {
                             startArtTreePicker();
@@ -2971,7 +2990,7 @@ public class MainActivity extends Activity {
                             settings.edit().remove("art_tree_uri").apply();
                             Art.setTreeUri(null);
                             loadLibrary();
-                            toast("Folder artwork cleared");
+                            toast("Music folder cleared");
                         }
                     }).show();
         } else {
@@ -3009,6 +3028,12 @@ public class MainActivity extends Activity {
     /** Shared tag editor for one track or a multi-selection; blank fields keep their value. */
     private void editTagsFor(final List<Song> songs) {
         if (songs == null || songs.isEmpty()) return;
+        for (Song song : songs) {
+            if (song.isCue()) {
+                toast("CUE tracks are edited in the .cue sheet");
+                return;
+            }
+        }
         final boolean batch = songs.size() > 1;
         final boolean modern = Build.VERSION.SDK_INT >= 30;
 
@@ -3257,7 +3282,7 @@ public class MainActivity extends Activity {
                 settings.edit().putString("art_tree_uri", uri.toString()).apply();
                 Art.setTreeUri(uri);
                 loadLibrary();
-                toast("Folder artwork enabled");
+                toast("Artwork and CUE sheets enabled");
             } else if (req == REQ_EXPORT_M3U) {
                 if (pendingExportSongs == null) return;
                 try (OutputStream os = getContentResolver().openOutputStream(uri)) {
