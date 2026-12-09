@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.7.3** (latest) - focus refinements: a silent focus grab (muted feed or a player preparing) no longer pauses playback; real audio appearing still pauses it immediately, and playback resumes within a couple of seconds once that source goes quiet. Calls and transient prompts still pause instantly
+- **v6.7.4** (latest) - library header now shows the total track count next to "Your Library", and it refreshes automatically after scans, additions and removals
+- **v6.7.3** - focus refinements: a silent focus grab (muted feed or a player preparing) no longer pauses playback; real audio appearing still pauses it immediately, and playback resumes within a couple of seconds once that source goes quiet. Calls and transient prompts still pause instantly
 - **v6.7.2** - interruption fix: auto-resume waits for confirmed silence and verifies focus is stable before starting, so it no longer starts and instantly stops when the other app hands focus back; spurious "audio becoming noisy" broadcasts right after a start are ignored, and a refused foreground restart can no longer take playback down with it
 - **v6.7.1** - efficiency follow-up: playback position broadcasts stop while the library screen is in the background, the playback wake lock renews for long sessions, and idle ticks/widget work are reduced further
 - **v6.7** - battery and interruptions: the 250 ms playback tick stops when paused, session state no longer rewrites the whole queue every two seconds, **Auto-resume after other audio** is a first-class option, and folder.jpg/cover.jpg art is read through a one-time SAF folder picker on modern Android
@@ -67,7 +68,7 @@ suffix (for example `6.5.1-dev`).
 ### High-end interface (v5 refresh)
 - Nine complete UI moods, chosen from a preview list in the ⋯ menu: **Obsidian** (midnight glass), **Ivory** (warm editorial cream, champagne accents, serif display type and a fine gilt rule), **Aurora** (deep teal night, mint light, wide-spaced sans display), **Porcelain** (cool Apple-inspired white/gray glass, blue accent, fine separators and crisp sans type), **Glass** (iOS-inspired dark frosted material with top-lit gradient panels, luminous hairlines, cool blue/indigo gel and iOS blue accents), **Blade Runner** (rain-soaked neon skyline, amber/cyan dual palette, scanlines, monospace titles, square transport keys and a slim fader seek bar), **Tron** (cyan circuits on the Grid: animated perspective floor, glowing horizon, Orbitron display type, disc transport controls and luminous meters) and **Tron: Clu** (the same Grid UI in Clu's orange) and **Tron: Legacy** (cyan and orange together, a dual-colour meter, orange active row and a light CRT scanline/refresh overlay)
 - Rebuilt around custom views instead of stock Android buttons: icon-only circular transport controls (square in Blade Runner, neon discs in Tron), navigation chips and a floating glass mini player
-- Header uses the JDK crest, recoloured into each theme's ink and accent and framed by that theme's surface, instead of the app-name wordmark
+- Header uses the JDK crest, recoloured into each theme's ink and accent and framed by that theme's surface, instead of the app-name wordmark; a small "Your Library · N tracks" reference count updates automatically with the library
 - Immersive artwork backdrop: the current cover is blurred behind the library and the full player (Android 12+)
 - Animated ambient gradient that drifts and recolours from the cover art
 - Bottom-sheet player with rounded top corners, drag handle and slide-up motion

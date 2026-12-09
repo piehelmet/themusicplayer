@@ -118,6 +118,7 @@ public class MainActivity extends Activity {
     private ScrollView lyricsScroll;
     private EditText searchBox;
     private TextView playlistPicker, genrePicker, folderPicker, smartPicker, gridToggle, playButton, miniPlay;
+    private TextView trackCountLabel;
     private TextView sortButton, shuffleButton, repeatButton, crossfadeButton, visualizerButton;
     private TextView fullTitle, fullArtist, fullElapsed, fullTotal, fullLyrics;
     private SeekBar fullSeek;
@@ -297,6 +298,13 @@ public class MainActivity extends Activity {
         tv.setLetterSpacing(techno ? 0.3f : 0.2f);
         if (techno) tv.setTypeface(Theme.display());
         return tv;
+    }
+
+    /** Minimal reference count beside the library title. */
+    private void updateTrackCount() {
+        if (trackCountLabel == null) return;
+        int count = allSongs.size();
+        trackCountLabel.setText(count == 1 ? "1 TRACK" : count + " TRACKS");
     }
 
     /** Modern rounded chip; no default Android button chrome. */
@@ -621,7 +629,17 @@ public class MainActivity extends Activity {
         LinearLayout titles = row(LinearLayout.VERTICAL);
         titles.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        titles.addView(section("YOUR LIBRARY"));
+        LinearLayout titleRow = row(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.addView(section("YOUR LIBRARY"));
+        trackCountLabel = label("…", 9, Theme.section());
+        trackCountLabel.setAlpha(0.65f);
+        trackCountLabel.setLetterSpacing(0.15f);
+        LinearLayout.LayoutParams countParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        countParams.leftMargin = dp(8);
+        titleRow.addView(trackCountLabel, countParams);
+        titles.addView(titleRow);
         LinearLayout badge = row(LinearLayout.HORIZONTAL);
         badge.setGravity(Gravity.CENTER);
         int crestAccent = Theme.baseAccent();
@@ -1260,6 +1278,7 @@ public class MainActivity extends Activity {
                 allSongs.addAll(loaded);
                 cachedGenres = loadedGenres;
                 buildGroupCounts();
+                updateTrackCount();
                 if (allSongs.isEmpty())
                     toast("No music found. Add audio files or check excluded folders.");
                 animateItems = true;
