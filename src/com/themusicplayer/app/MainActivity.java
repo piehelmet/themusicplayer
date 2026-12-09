@@ -109,7 +109,10 @@ public class MainActivity extends Activity {
     private AmbientBackground ambient;
     private VisualizerView visualizer;
     private LinearLayout content, miniPlayer;
-    private FrameLayout browseArea, playerOverlay;
+    private FrameLayout browseArea, playerOverlay, settingsOverlay;
+    private ScrollView settingsScroll;
+    private LinearLayout settingsContent;
+    private int settingsScrollY;
     private ListView list;
     private GridView grid;
     private TextView emptyView;
@@ -259,6 +262,10 @@ public class MainActivity extends Activity {
     }
 
     private void handleBack() {
+        if (settingsOverlay != null && settingsOverlay.getVisibility() == View.VISIBLE) {
+            closeSettings();
+            return;
+        }
         if (playerOverlay != null && playerOverlay.getVisibility() == View.VISIBLE) {
             closePlayer();
             return;
@@ -901,6 +908,7 @@ public class MainActivity extends Activity {
         root.addView(content, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         buildPlayerOverlay(root);
+        buildSettingsOverlay(root);
         if (Theme.isLegacy()) {
             crtOverlay = new CrtOverlay(this);
             root.addView(crtOverlay, new FrameLayout.LayoutParams(
@@ -1150,6 +1158,264 @@ public class MainActivity extends Activity {
                 }).start();
     }
 
+    // ---------------------------------------------------------- Settings
+
+    private void buildSettingsOverlay(FrameLayout root) {
+        settingsOverlay = new FrameLayout(this);
+        settingsOverlay.setBackgroundColor(Theme.overlay());
+        settingsOverlay.setVisibility(View.GONE);
+        settingsOverlay.setAlpha(0f);
+
+        LinearLayout sheet = row(LinearLayout.VERTICAL);
+        sheet.setBackground(Glass.sheet(dp(28)));
+        sheet.setElevation(dp(24));
+        FrameLayout.LayoutParams sheetParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        sheetParams.topMargin = dp(44);
+        sheet.setLayoutParams(sheetParams);
+
+        LinearLayout head = row(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(22), dp(14), dp(16), dp(6));
+        head.addView(section("SETTINGS"));
+        View spacer = new View(this);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+        head.addView(spacer);
+        head.addView(iconButton("✕", 15, false, v -> closeSettings()));
+        sheet.addView(head);
+
+        settingsScroll = new ScrollView(this);
+        settingsScroll.setVerticalFadingEdgeEnabled(true);
+        settingsScroll.setClipToPadding(false);
+        settingsContent = row(LinearLayout.VERTICAL);
+        settingsContent.setPadding(dp(18), 0, dp(18), dp(32));
+        settingsScroll.addView(settingsContent, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sheet.addView(settingsScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        settingsOverlay.addView(sheet);
+        root.addView(settingsOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        refreshSettings();
+    }
+
+    private void openSettings() {
+        if (settingsOverlay == null || settingsOverlay.getVisibility() == View.VISIBLE) return;
+        refreshSettings();
+        settingsOverlay.setVisibility(View.VISIBLE);
+        settingsOverlay.setAlpha(0f);
+        settingsOverlay.setTranslationY(dp(70));
+        settingsOverlay.animate().alpha(1f).translationY(0f).setDuration(300)
+                .setInterpolator(new DecelerateInterpolator()).start();
+    }
+
+    private void closeSettings() {
+        if (settingsOverlay == null || settingsOverlay.getVisibility() != View.VISIBLE) return;
+        settingsOverlay.animate().alpha(0f).translationY(dp(70)).setDuration(220)
+                .withEndAction(() -> settingsOverlay.setVisibility(View.GONE)).start();
+    }
+
+    private TextView settingsHeader(String title) {
+        TextView tv = section(title);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(18);
+        lp.bottomMargin = dp(6);
+        lp.leftMargin = dp(4);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private LinearLayout settingsCard() {
+        LinearLayout card = row(LinearLayout.VERTICAL);
+        card.setBackground(Glass.card(dp(18)));
+        card.setPadding(0, dp(2), 0, dp(2));
+        return card;
+    }
+
+    private void addCardRow(LinearLayout card, View rowView) {
+        if (card.getChildCount() > 0) {
+            View line = new View(this);
+            line.setBackgroundColor(Theme.rule());
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1);
+            lp.leftMargin = dp(16);
+            lp.rightMargin = dp(16);
+            card.addView(line, lp);
+        }
+        card.addView(rowView);
+    }
+
+    private View settingsRow(String title, String value, boolean chevron, Runnable action) {
+        LinearLayout r = row(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(16), dp(14), dp(14), dp(14));
+        r.setClickable(action != null);
+        r.addView(label(title, 14, Theme.textPrimary()),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (value != null && !value.isEmpty()) r.addView(label(value, 12, Theme.sub()));
+        if (chevron) {
+            TextView arrow = label("›", 17, Theme.muted());
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cp.leftMargin = dp(8);
+            r.addView(arrow, cp);
+        }
+        if (action != null) {
+            r.setOnClickListener(v -> {
+                animatePop(v);
+                action.run();
+            });
+        }
+        return r;
+    }
+
+    private void addSettingsRow(LinearLayout card, String title, String value,
+                                boolean chevron, Runnable action) {
+        addCardRow(card, settingsRow(title, value, chevron, action));
+    }
+
+    private void addSettingsToggle(LinearLayout card, String title, boolean on, Runnable toggle) {
+        addCardRow(card, settingsRow(title, on ? "ON" : "OFF", false, () -> {
+            toggle.run();
+            refresh();
+            refreshSettings();
+        }));
+    }
+
+    private void refreshSettings() {
+        if (settingsContent == null) return;
+        if (settingsScroll != null) settingsScrollY = settingsScroll.getScrollY();
+        settingsContent.removeAllViews();
+        boolean ready = service != null;
+
+        settingsContent.addView(settingsHeader("Playback"));
+        LinearLayout playback = settingsCard();
+        addSettingsToggle(playback, "Crossfade", ready && service.crossfade(), () -> {
+            if (service != null) service.setCrossfade(!service.crossfade());
+        });
+        addSettingsRow(playback, "Fade length",
+                ready ? service.fadeSeconds() + " s" : "—", true, this::askFade);
+        addSettingsRow(playback, "Playback speed",
+                ready ? speedLabel(service.speed()) : "—", true, this::askSpeed);
+        addSettingsToggle(playback, "ReplayGain", ready && service.replayGain(), () -> {
+            if (service != null) service.setReplayGain(!service.replayGain());
+        });
+        addSettingsRow(playback, "ReplayGain mode",
+                ready ? (service.replayGainAlbumMode() ? "Album" : "Track") : "—", true,
+                () -> {
+                    if (service == null) return;
+                    service.setReplayGainAlbumMode(!service.replayGainAlbumMode());
+                    refreshSettings();
+                });
+        addSettingsToggle(playback, "Resume after other audio",
+                ready && service.resumeAfterLoss(), () -> {
+                    if (service != null) service.setResumeAfterLoss(!service.resumeAfterLoss());
+                });
+        addSettingsToggle(playback, "Duck short prompts",
+                ready && service.duckPrompts(), () -> {
+                    if (service != null) service.setDuckPrompts(!service.duckPrompts());
+                });
+        settingsContent.addView(playback);
+
+        settingsContent.addView(settingsHeader("Audio"));
+        LinearLayout audio = settingsCard();
+        addSettingsRow(audio, "Sound / equalizer", null, true, this::showSound);
+        addSettingsRow(audio, "Volume",
+                ready ? Math.round(service.volume() * 100) + "%" : "—", true, this::askVolume);
+        addSettingsRow(audio, "Balance",
+                ready ? balanceLabel(service.balance()) : "—", true, this::askBalance);
+        settingsContent.addView(audio);
+
+        settingsContent.addView(settingsHeader("Library"));
+        LinearLayout library = settingsCard();
+        addSettingsRow(library, "Tracks", String.valueOf(allSongs.size()), false, null);
+        int hidden = excludedFolders().size();
+        addSettingsRow(library, "Excluded folders",
+                hidden == 0 ? "None" : hidden + " hidden", true, this::chooseExcluded);
+        String tree = settings.getString("art_tree_uri", "");
+        addSettingsRow(library, "Folder artwork",
+                tree == null || tree.isEmpty() ? "Not set" : "Set", true, this::chooseArtTree);
+        addSettingsRow(library, "Rescan library", null, true, () -> {
+            loadLibrary();
+            toast("Scanning library…");
+        });
+        addSettingsRow(library, "Find duplicates", null, true, this::findDuplicates);
+        addSettingsRow(library, "Clear history", null, true, () -> {
+            history.clear();
+            historyVersion = history.version();
+            rebuild();
+            toast("Play history cleared");
+        });
+        settingsContent.addView(library);
+
+        settingsContent.addView(settingsHeader("Appearance"));
+        LinearLayout appearance = settingsCard();
+        addSettingsRow(appearance, "Theme", Theme.name(), true, this::chooseTheme);
+        addSettingsToggle(appearance, "Visualizer", visualizerOn, this::toggleVisualizer);
+        settingsContent.addView(appearance);
+
+        settingsContent.addView(settingsHeader("Tools"));
+        LinearLayout tools = settingsCard();
+        addSettingsRow(tools, "Sleep timer", ready ? sleepLabel() : "—", true, this::askSleepTimer);
+        addSettingsRow(tools, "A–B repeat", ready ? abLabel() : "—", true, this::askABRepeat);
+        addSettingsRow(tools, "Save bookmark", null, true, () -> {
+            if (service == null) return;
+            service.saveBookmark();
+            toast("Bookmark saved at " + Library.duration(service.position()));
+        });
+        addSettingsRow(tools, "Clear bookmark", null, true, () -> {
+            if (service == null) return;
+            service.clearBookmark();
+            toast("Bookmark cleared");
+        });
+        settingsContent.addView(tools);
+
+        settingsContent.addView(settingsHeader("Data"));
+        LinearLayout data = settingsCard();
+        addSettingsRow(data, "Backup to file", null, true, this::backupToFile);
+        addSettingsRow(data, "Restore from file", null, true, this::restoreFromFile);
+        addSettingsRow(data, "Export playlist (M3U)", null, true, this::showExportM3u);
+        addSettingsRow(data, "Import playlist (M3U)", null, true, this::importM3u);
+        settingsContent.addView(data);
+
+        settingsContent.addView(settingsHeader("About"));
+        LinearLayout about = settingsCard();
+        addSettingsRow(about, "The music player", "v" + BuildConfig.VERSION_NAME, true, this::about);
+        settingsContent.addView(about);
+
+        if (settingsScroll != null) {
+            final int target = settingsScrollY;
+            settingsScroll.post(() -> settingsScroll.scrollTo(0, target));
+        }
+    }
+
+    private static String speedLabel(float speed) {
+        String text = speed == Math.rint(speed) ? String.valueOf((int) speed) : String.valueOf(speed);
+        return text + "×";
+    }
+
+    private static String balanceLabel(float balance) {
+        if (Math.abs(balance - 0.5f) < 0.01f) return "Center";
+        return (balance < 0.5f ? "L " : "R ") + Math.round(Math.abs(balance - 0.5f) * 200);
+    }
+
+    private String sleepLabel() {
+        if (service == null) return "Off";
+        if (service.sleepAtTrackEnd()) return "Track end";
+        long remaining = service.sleepRemaining();
+        if (remaining <= 0) return "Off";
+        return Math.max(1, Math.round(remaining / 60000.0)) + " min";
+    }
+
+    private String abLabel() {
+        if (service == null) return "Off";
+        if (service.abActive())
+            return Library.duration(service.abStartMs()) + "–" + Library.duration(service.abEndMs());
+        return service.abStartMs() >= 0 ? "A set" : "Off";
+    }
+
     private void animateAccent(int accent) {
         if (accentAnimator != null) accentAnimator.cancel();
         int from = currentAccent;
@@ -1279,6 +1545,8 @@ public class MainActivity extends Activity {
                 cachedGenres = loadedGenres;
                 buildGroupCounts();
                 updateTrackCount();
+                if (settingsOverlay != null && settingsOverlay.getVisibility() == View.VISIBLE)
+                    refreshSettings();
                 if (allSongs.isEmpty())
                     toast("No music found. Add audio files or check excluded folders.");
                 animateItems = true;
@@ -2083,98 +2351,16 @@ public class MainActivity extends Activity {
         m.add("Manage playlists");
         m.add("Select songs");
         m.add("Sleep timer");
-        m.add("A–B repeat");
-        m.add("Save bookmark");
-        m.add("Clear bookmark");
-        m.add("Playback speed");
-        m.add("Sound");
-        m.add("Volume");
-        m.add("Balance");
-        m.add("Crossfade: " + (service != null && service.crossfade() ? "on" : "off"));
-        m.add("Visualizer: " + (visualizerOn ? "on" : "off"));
-        m.add("Theme: " + Theme.name());
-        m.add("Fade length");
-        m.add("ReplayGain: " + (service != null && service.replayGain() ? "on" : "off"));
-        m.add("Duck short prompts: " + (service != null && service.duckPrompts() ? "on" : "off"));
-        m.add("Resume after other audio: " + (service != null && service.resumeAfterLoss() ? "on" : "off"));
-        m.add("ReplayGain mode: "
-                + (service != null && service.replayGainAlbumMode() ? "album" : "track"));
-        m.add("Excluded folders");
-        m.add("Folder artwork");
-        m.add("Export playlist (M3U)");
-        m.add("Import playlist (M3U)");
-        m.add("Backup to file");
-        m.add("Restore from file");
-        m.add("Rescan library");
-        m.add("Find duplicates");
-        m.add("Clear history");
+        m.add("Settings");
         m.add("About");
         menu.setOnMenuItemClickListener(item -> {
-            String t = item.getTitle().toString();
-            if (t.startsWith("Crossfade")) {
-                if (service != null) { service.setCrossfade(!service.crossfade()); toast(t); }
-            } else if (t.startsWith("Visualizer")) {
-                toggleVisualizer();
-            } else if (t.startsWith("Theme")) {
-                chooseTheme();
-            } else if (t.startsWith("ReplayGain mode")) {
-                if (service != null) {
-                    boolean album = !service.replayGainAlbumMode();
-                    service.setReplayGainAlbumMode(album);
-                    toast(album ? "ReplayGain: album mode" : "ReplayGain: track mode");
-                }
-            } else if (t.startsWith("Duck short prompts")) {
-                if (service != null) {
-                    boolean duck = !service.duckPrompts();
-                    service.setDuckPrompts(duck);
-                    toast(duck ? "Ducking navigation prompts" : "Pausing for other audio");
-                }
-            } else if (t.startsWith("Resume after other audio")) {
-                if (service != null) {
-                    boolean resume = !service.resumeAfterLoss();
-                    service.setResumeAfterLoss(resume);
-                    toast(resume ? "Will resume after other audio" : "Will stay paused");
-                }
-            } else if (t.startsWith("ReplayGain")) {
-                if (service != null) { service.setReplayGain(!service.replayGain()); toast(t); }
-            } else switch (t) {
+            switch (item.getTitle().toString()) {
                 case "New playlist": askNewPlaylist(null); break;
                 case "Save queue as playlist": saveQueueAsPlaylist(); break;
                 case "Manage playlists": managePlaylists(); break;
                 case "Select songs": enterSelection(null); break;
                 case "Sleep timer": askSleepTimer(); break;
-                case "A–B repeat": askABRepeat(); break;
-                case "Save bookmark":
-                    if (service != null) {
-                        service.saveBookmark();
-                        toast("Bookmark saved at " + Library.duration(service.position()));
-                    }
-                    break;
-                case "Clear bookmark":
-                    if (service != null) {
-                        service.clearBookmark();
-                        toast("Bookmark cleared");
-                    }
-                    break;
-                case "Playback speed": askSpeed(); break;
-                case "Sound": showSound(); break;
-                case "Volume": askVolume(); break;
-                case "Balance": askBalance(); break;
-                case "Fade length": askFade(); break;
-                case "Excluded folders": chooseExcluded(); break;
-                case "Folder artwork": chooseArtTree(); break;
-                case "Export playlist (M3U)": showExportM3u(); break;
-                case "Import playlist (M3U)": importM3u(); break;
-                case "Backup to file": backupToFile(); break;
-                case "Restore from file": restoreFromFile(); break;
-                case "Rescan library": loadLibrary(); break;
-                case "Find duplicates": findDuplicates(); break;
-                case "Clear history":
-                    history.clear();
-                    historyVersion = history.version();
-                    rebuild();
-                    toast("Play history cleared");
-                    break;
+                case "Settings": openSettings(); break;
                 case "About": about(); break;
             }
             return true;
