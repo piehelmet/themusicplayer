@@ -28,6 +28,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
+import android.content.ContentValues;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -853,6 +854,7 @@ public class MainActivity extends Activity {
         selectionActions.addView(chip("All", false, v -> selectionSelectAll()));
         selectionActions.addView(chip("Queue", false, v -> selectionAddToQueue()));
         selectionActions.addView(chip("Playlist", false, v -> selectionAddToPlaylist()));
+        selectionActions.addView(chip("Tags", false, v -> batchEditTags()));
         selectionActions.addView(chip("♥", false, v -> selectionFavorite()));
         selectionRemove = chip("Remove", false, v -> selectionRemove());
         selectionActions.addView(selectionRemove);
@@ -2319,7 +2321,7 @@ public class MainActivity extends Activity {
                 rebuild();
                 return true;
             });
-        m.add("Edit tags…").setOnMenuItemClickListener(item -> { editTags(song); return true; });
+        m.add("Edit tags").setOnMenuItemClickListener(item -> { editTags(song); return true; });
         menu.setOnMenuItemClickListener(item -> {
             String title = item.getTitle().toString();
             if (service == null) return true;
@@ -2993,29 +2995,147 @@ public class MainActivity extends Activity {
     }
 
     private void editTags(final Song song) {
-        final EditText title = new EditText(this), artist = new EditText(this), album = new EditText(this);
-        title.setText(song.title == null ? "" : song.title);
-        artist.setText(song.artist == null ? "" : song.artist);
-        album.setText(song.album == null ? "" : song.album);
-        title.setHint("Title"); artist.setHint("Artist"); album.setHint("Album");
+        List<Song> songs = new ArrayList<>();
+        songs.add(song);
+        editTagsFor(songs);
+    }
+
+    private void batchEditTags() {
+        List<Song> songs = selectedSongs();
+        if (songs.isEmpty()) { toast("Select songs first"); return; }
+        editTagsFor(songs);
+    }
+
+    /** Shared tag editor for one track or a multi-selection; blank fields keep their value. */
+    private void editTagsFor(final List<Song> songs) {
+        if (songs == null || songs.isEmpty()) return;
+        final boolean batch = songs.size() > 1;
+        final boolean modern = Build.VERSION.SDK_INT >= 30;
+
         LinearLayout box = row(LinearLayout.VERTICAL);
-        box.addView(title); box.addView(artist); box.addView(album);
-        new AlertDialog.Builder(this).setTitle("Edit tags").setMessage(song.fileName).setView(box)
+        box.setPadding(dp(18), 0, dp(18), 0);
+        final EditText title = batch ? null
+                : tagField(box, "Title", sharedText(songs, s -> s.title), "Title");
+        String artistValue = sharedText(songs, s -> s.artist);
+        final EditText artist = tagField(box, "Artist", artistValue,
+                artistValue == null ? "Mixed — blank keeps" : "Artist");
+        String albumValue = sharedText(songs, s -> s.album);
+        final EditText album = tagField(box, "Album", albumValue,
+                albumValue == null ? "Mixed — blank keeps" : "Album");
+        EditText albumArtist = null, genre = null;
+        if (modern) {
+            String albumArtistValue = sharedText(songs, s -> s.albumArtist);
+            albumArtist = tagField(box, "Album artist", albumArtistValue,
+                    albumArtistValue == null ? "Mixed — blank keeps" : "Album artist");
+            genre = tagField(box, "Genre", "", "Genre");
+        }
+        String yearValue = sharedInt(songs, s -> s.year);
+        final EditText year = tagField(box, "Year", yearValue,
+                yearValue == null ? "Mixed — blank keeps" : "Year");
+        year.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        String trackValue = sharedInt(songs, s -> s.track);
+        final EditText track = tagField(box, "Track number", trackValue,
+                trackValue == null ? "Mixed — blank keeps" : "Track number");
+        track.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        String discValue = sharedInt(songs, s -> s.disc);
+        final EditText disc = tagField(box, "Disc number", discValue,
+                discValue == null ? "Mixed — blank keeps" : "Disc number");
+        disc.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        final EditText albumArtistField = albumArtist, genreField = genre;
+
+        new AlertDialog.Builder(this)
+                .setTitle(batch ? "Edit " + songs.size() + " tracks" : "Edit tags")
+                .setMessage((batch ? "Blank fields keep each track's current value. "
+                        : songs.get(0).fileName + "\n\n")
+                        + "Stored in the app library; Android blocks direct tag writes.")
+                .setView(scroll)
                 .setPositiveButton("Save", (d, w) -> {
-                    android.content.ContentValues values = new android.content.ContentValues();
-                    values.put(MediaStore.Audio.Media.TITLE, title.getText().toString());
-                    values.put(MediaStore.Audio.Media.ARTIST, artist.getText().toString());
-                    values.put(MediaStore.Audio.Media.ALBUM, album.getText().toString());
-                    try {
-                        int n = getContentResolver().update(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                                values, MediaStore.Audio.Media._ID + "=?",
-                                new String[]{String.valueOf(song.id)});
-                        toast(n > 0 ? "Saved" : "Blocked by storage policy");
-                        Art.clear(song.path);
-                        ReplayGain.clear(song.path);
-                        loadLibrary();
-                    } catch (Exception e) { toast("Could not update tags"); }
-                }).setNegativeButton("Cancel", null).show();
+                    ContentValues values = new ContentValues();
+                    putTag(values, MediaStore.Audio.Media.TITLE, title);
+                    putTag(values, MediaStore.Audio.Media.ARTIST, artist);
+                    putTag(values, MediaStore.Audio.Media.ALBUM, album);
+                    if (modern) {
+                        putTag(values, MediaStore.Audio.Media.ALBUM_ARTIST, albumArtistField);
+                        putTag(values, MediaStore.Audio.Media.GENRE, genreField);
+                    }
+                    if (!putIntTag(values, MediaStore.Audio.Media.YEAR, year, "Year")) return;
+                    if (!putIntTag(values, MediaStore.Audio.Media.TRACK, track, "Track")) return;
+                    if (!putIntTag(values, MediaStore.Audio.Media.DISC_NUMBER, disc, "Disc")) return;
+                    if (values.size() == 0) { toast("Nothing to change"); return; }
+                    saveTagEdits(songs, values);
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private interface TextTag { String of(Song song); }
+    private interface IntTag { int of(Song song); }
+
+    /** Null means the selection has mixed values. */
+    private static String sharedText(List<Song> songs, TextTag tag) {
+        String first = tag.of(songs.get(0));
+        for (int i = 1; i < songs.size(); i++) {
+            String next = tag.of(songs.get(i));
+            if (first == null ? next != null : !first.equals(next)) return null;
+        }
+        return first == null ? "" : first;
+    }
+
+    private static String sharedInt(List<Song> songs, IntTag tag) {
+        int first = tag.of(songs.get(0));
+        for (int i = 1; i < songs.size(); i++) if (tag.of(songs.get(i)) != first) return null;
+        return first > 0 ? String.valueOf(first) : "";
+    }
+
+    private EditText tagField(LinearLayout parent, String labelText, String value, String hint) {
+        TextView lbl = label(labelText.toUpperCase(java.util.Locale.US), 9, Theme.section());
+        lbl.setLetterSpacing(0.18f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        lbl.setLayoutParams(lp);
+        parent.addView(lbl);
+        EditText input = new EditText(this);
+        input.setHint(hint);
+        input.setSingleLine(true);
+        input.setSelectAllOnFocus(true);
+        input.setText(value == null ? "" : value);
+        input.setTextColor(Theme.textPrimary());
+        input.setHintTextColor(Theme.muted());
+        parent.addView(input);
+        return input;
+    }
+
+    private void putTag(ContentValues values, String column, EditText input) {
+        if (input == null) return;
+        String text = input.getText().toString().trim();
+        if (!text.isEmpty()) values.put(column, text);
+    }
+
+    private boolean putIntTag(ContentValues values, String column, EditText input, String name) {
+        if (input == null) return true;
+        String text = input.getText().toString().trim();
+        if (text.isEmpty()) return true;
+        try {
+            values.put(column, Integer.parseInt(text));
+            return true;
+        } catch (NumberFormatException e) {
+            toast(name + " must be a number");
+            return false;
+        }
+    }
+
+    private void saveTagEdits(List<Song> songs, ContentValues values) {
+        List<String> paths = new ArrayList<>();
+        for (Song song : songs) paths.add(song.path);
+        TagEdits.save(this, paths, values);
+        for (Song song : songs) Art.clear(song.path);
+        toast(songs.size() == 1 ? "Saved to app library"
+                : songs.size() + " tracks updated");
+        exitSelection();
+        loadLibrary();
     }
 
     private void backupToFile() {

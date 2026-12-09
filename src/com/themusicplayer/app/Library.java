@@ -82,6 +82,7 @@ public final class Library {
 
     private static List<Song> query(Context context, String selection, boolean modernColumns) {
         List<Song> out = new ArrayList<>();
+        org.json.JSONObject edits = TagEdits.all(context);
         boolean modern = modernColumns && Build.VERSION.SDK_INT >= 30;
         List<String> cols = new ArrayList<>();
         cols.add(MediaStore.Audio.Media._ID);
@@ -127,17 +128,38 @@ public final class Library {
                 }
                 long added = longAt(c, iAdded);
                 if (added > 0 && added < 100000000000L) added *= 1000L;
+                String artist = c.getString(iArtist);
+                String album = c.getString(iAlbum);
+                String albumArtist = iAlbumArtist < 0 ? null : c.getString(iAlbumArtist);
+                int year = intAt(c, iYear);
+                org.json.JSONObject edit = edits.optJSONObject(path);
+                if (edit != null) {
+                    if (edit.has(MediaStore.Audio.Media.TITLE))
+                        title = edit.optString(MediaStore.Audio.Media.TITLE, title);
+                    if (edit.has(MediaStore.Audio.Media.ARTIST))
+                        artist = edit.optString(MediaStore.Audio.Media.ARTIST, artist);
+                    if (edit.has(MediaStore.Audio.Media.ALBUM))
+                        album = edit.optString(MediaStore.Audio.Media.ALBUM, album);
+                    if (edit.has(MediaStore.Audio.Media.ALBUM_ARTIST))
+                        albumArtist = edit.optString(MediaStore.Audio.Media.ALBUM_ARTIST, albumArtist);
+                    if (edit.has(MediaStore.Audio.Media.YEAR))
+                        year = edit.optInt(MediaStore.Audio.Media.YEAR, year);
+                    if (edit.has(MediaStore.Audio.Media.TRACK))
+                        track = edit.optInt(MediaStore.Audio.Media.TRACK, track);
+                    if (edit.has(MediaStore.Audio.Media.DISC_NUMBER))
+                        disc = edit.optInt(MediaStore.Audio.Media.DISC_NUMBER, disc);
+                }
                 out.add(new Song(
                         c.getLong(iId),
                         title,
-                        c.getString(iArtist),
-                        c.getString(iAlbum),
-                        iAlbumArtist < 0 ? null : c.getString(iAlbumArtist),
+                        artist,
+                        album,
+                        albumArtist,
                         path,
                         c.getLong(iDur),
                         track,
                         disc,
-                        intAt(c, iYear),
+                        year,
                         added));
             }
         }

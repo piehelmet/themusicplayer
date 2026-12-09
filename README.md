@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.8.0** (latest) - a dedicated **Settings** screen: playback, audio, library, appearance, tools and backup/restore are grouped into one themed, scrollable panel. The ⋯ menu now keeps just playlist/queue actions, sleep timer, Settings and About
+- **v6.8.1** (latest) - **batch tag editing**: multi-select any number of tracks and edit artist, album, album artist, genre, year, track and disc together (blank fields keep each track's value, fields select-all on focus). Edits are stored in the app's library because Android 13+ silently ignores third-party MediaStore tag mutations; they are included in backups
+- **v6.8.0** - a dedicated **Settings** screen: playback, audio, library, appearance, tools and backup/restore are grouped into one themed, scrollable panel. The ⋯ menu now keeps just playlist/queue actions, sleep timer, Settings and About
 - **v6.7.4** - library header now shows the total track count next to "Your Library", and it refreshes automatically after scans, additions and removals
 - **v6.7.3** - focus refinements: a silent focus grab (muted feed or a player preparing) no longer pauses playback; real audio appearing still pauses it immediately, and playback resumes within a couple of seconds once that source goes quiet. Calls and transient prompts still pause instantly
 - **v6.7.2** - interruption fix: auto-resume waits for confirmed silence and verifies focus is stable before starting, so it no longer starts and instantly stops when the other app hands focus back; spurious "audio becoming noisy" broadcasts right after a start are ignored, and a refused foreground restart can no longer take playback down with it
@@ -113,10 +114,11 @@ suffix (for example `6.5.1-dev`).
 - Sorting uses natural per-tab modes (Album for Albums, Artist for Artists, saved Order for Playlists)
 - Playlists: create, rename, delete, add songs, save current queue, export/import via SAF file picker
 - Library changes are picked up automatically (new, removed or edited files) with the scan running off the main thread; no manual rescan needed
-- **Backup to file** saves one JSON snapshot of settings, EQ/channels, playlists, favourites, history and bookmarks; **Restore** replaces them after confirmation and restarts the app
+- **Backup to file** saves one JSON snapshot of settings, EQ/channels, playlists, favourites, history, bookmarks and library tag edits; **Restore** replaces them after confirmation and restarts the app
 - Restored queues **relink moved tracks by filename** and drop tracks that no longer exist
 - **M3U/M3U8 export and M3U/PLS import** for interchanging playlists with other players
-- **Multi-select**: long-press a song or use ⋯ → Select songs, then add to queue, add to a playlist, favourite or remove in bulk; **All** selects every visible track
+- **Multi-select**: long-press a song or use ⋯ → Select songs, then add to queue, add to a playlist, batch-edit tags, favourite or remove in bulk; **All** selects every visible track
+- **Tag editing**: single tracks and multi-selections can change title, artist, album, album artist, genre, year, track and disc; edits are stored per track in the app library (Android blocks direct file/database tag writes for apps that do not own the files) and survive rescans
 - Hide folders from the library
 - Ringtones, alarms, notifications, podcasts, audiobooks and recorder/voice-note files are excluded from library lists automatically
 - Synchronized `.lrc` / `.txt` lyrics with a full lyric pane

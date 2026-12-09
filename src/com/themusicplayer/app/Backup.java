@@ -17,7 +17,7 @@ import java.util.Set;
  */
 public final class Backup {
     public static final String[] FILES = {
-            "tmp_settings", "tmp_playlists", "tmp_favorites", "tmp_history"
+            "tmp_settings", "tmp_playlists", "tmp_favorites", "tmp_history", "tag_edits"
     };
     private static final int FORMAT = 1;
 
