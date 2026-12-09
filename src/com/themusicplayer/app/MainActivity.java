@@ -28,6 +28,8 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
 import android.content.ContentValues;
 import android.net.Uri;
 import android.os.Build;
@@ -1256,9 +1258,14 @@ public class MainActivity extends Activity {
         r.setClickable(action != null);
         r.addView(label(title, 14, Theme.textPrimary()),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        if (value != null && !value.isEmpty()) r.addView(label(value, 12, Theme.sub()));
+        if (value != null && !value.isEmpty()) {
+            TextView valueView = label(value, 12, Theme.textPrimary());
+            valueView.setAlpha(0.72f);
+            r.addView(valueView);
+        }
         if (chevron) {
-            TextView arrow = label("›", 17, Theme.muted());
+            TextView arrow = label("›", 17, Theme.textPrimary());
+            arrow.setAlpha(0.45f);
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             cp.leftMargin = dp(8);
@@ -1356,6 +1363,7 @@ public class MainActivity extends Activity {
         LinearLayout appearance = settingsCard();
         addSettingsRow(appearance, "Theme", Theme.name(), true, this::chooseTheme);
         addSettingsToggle(appearance, "Visualizer", visualizerOn, this::toggleVisualizer);
+        addSettingsRow(appearance, "Add home-screen widget", null, true, this::pinWidget);
         settingsContent.addView(appearance);
 
         settingsContent.addView(settingsHeader("Tools"));
@@ -1409,6 +1417,25 @@ public class MainActivity extends Activity {
     private static String balanceLabel(float balance) {
         if (Math.abs(balance - 0.5f) < 0.01f) return "Center";
         return (balance < 0.5f ? "L " : "R ") + Math.round(Math.abs(balance - 0.5f) * 200);
+    }
+
+    private void pinWidget() {
+        if (Build.VERSION.SDK_INT < 26) {
+            toast("Add the widget from your launcher's widget menu");
+            return;
+        }
+        AppWidgetManager manager = AppWidgetManager.getInstance(this);
+        if (!manager.isRequestPinAppWidgetSupported()) {
+            toast("Add the widget from your launcher's widget menu");
+            return;
+        }
+        ComponentName provider = new ComponentName(this, MusicWidget.class);
+        PendingIntent success = PendingIntent.getActivity(this, 7,
+                new Intent(this, MainActivity.class),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        boolean requested = manager.requestPinAppWidget(provider, null, success);
+        toast(requested ? "Confirm the widget on your home screen"
+                : "Add the widget from your launcher's widget menu");
     }
 
     private String sleepLabel() {

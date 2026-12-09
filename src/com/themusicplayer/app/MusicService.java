@@ -874,6 +874,10 @@ public class MusicService extends MediaBrowserServiceCompat {
             NotificationChannel ch = new NotificationChannel(CHANNEL, "Playback",
                     NotificationManager.IMPORTANCE_LOW);
             ch.setDescription("Music playback controls");
+            ch.setShowBadge(false);
+            ch.setSound(null, null);
+            ch.enableVibration(false);
+            ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(ch);
         }
     }
@@ -1971,6 +1975,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         refreshWindow();
         applyVolume();
         broadcast();
+        refreshNotification();
     }
 
     /** Stops after the current track finishes instead of starting the next one. */
@@ -1984,6 +1989,14 @@ public class MusicService extends MediaBrowserServiceCompat {
         }
         refreshWindow();
         broadcast();
+        refreshNotification();
+    }
+
+    private void refreshNotification() {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(NOTIFICATION_ID, notification());
+        } catch (Exception ignored) {}
     }
 
     public boolean sleepAtTrackEnd() { return sleepAtTrackEnd; }
@@ -2491,8 +2504,9 @@ public class MusicService extends MediaBrowserServiceCompat {
         if (!MusicWidget.hasWidgets(this)) return;
         Song s = current();
         try {
+            Bitmap art = s == null ? null : Art.get(this, s);
             MusicWidget.refresh(this, s == null ? "The music player" : s.title,
-                    s == null ? "Nothing selected" : s.artist, isPlaying());
+                    s == null ? "Nothing selected" : s.artist, isPlaying(), art, accent);
         } catch (Exception ignored) {}
     }
 
@@ -2518,17 +2532,29 @@ public class MusicService extends MediaBrowserServiceCompat {
         Song s = current();
         String title = s == null ? "The music player" : s.title == null ? s.fileName : s.title;
         String sub = s == null ? "Ready to play" : s.artist == null ? "<unknown>" : s.artist;
+        long sleep = sleepRemaining();
+        if (sleep > 0) {
+            sub = sub + " · Sleep " + Math.max(1, Math.round(sleep / 60000.0)) + "m";
+        }
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL)
                 : new Notification.Builder(this);
         b.setContentTitle(title)
                 .setContentText(sub)
-                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setSmallIcon(R.drawable.ic_note)
                 .setContentIntent(PendingIntent.getActivity(this, 0,
                         new Intent(this, MainActivity.class),
                         PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                 .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setCategory(Notification.CATEGORY_TRANSPORT)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setColor(accent == 0 ? 0xFF22D3EE : accent)
                 .setOngoing(isPlaying());
+        Bitmap art = s == null ? null : Art.get(this, s);
+        if (art != null) b.setLargeIcon(art);
+        if (s != null && s.album != null && !s.album.trim().isEmpty())
+            b.setSubText(s.album);
 
         b.addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous,
                 "Previous", servicePi(ACTION_PREV)).build());

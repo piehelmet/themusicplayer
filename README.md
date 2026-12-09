@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.9.0** (latest) - **CUE sheet albums**: after choosing your music folder once (Settings → Library → Music folder), single-file albums with a `.cue` sheet become individual tracks with the sheet's titles, artists, album, year and track numbers. Playback is clipped to each track's range, so next/previous, queueing and gapless transitions work like separate files
+- **v6.9.1** (latest) - widget and notification polish: the home-screen widget now shows album artwork alongside title/artist and previous/play/next, restores the last track when placed, and can be pinned from Settings → Appearance. Media notifications use a dedicated music-note icon, large artwork, transport actions, lock-screen visibility and the current theme accent; settings values are high-contrast in every theme
+- **v6.9.0** - **CUE sheet albums**: after choosing your music folder once (Settings → Library → Music folder), single-file albums with a `.cue` sheet become individual tracks with the sheet's titles, artists, album, year and track numbers. Playback is clipped to each track's range, so next/previous, queueing and gapless transitions work like separate files
 - **v6.8.1** - **batch tag editing**: multi-select any number of tracks and edit artist, album, album artist, genre, year, track and disc together (blank fields keep each track's value, fields select-all on focus). Edits are stored in the app's library because Android 13+ silently ignores third-party MediaStore tag mutations; they are included in backups
 - **v6.8.0** - a dedicated **Settings** screen: playback, audio, library, appearance, tools and backup/restore are grouped into one themed, scrollable panel. The ⋯ menu now keeps just playlist/queue actions, sleep timer, Settings and About
 - **v6.7.4** - library header now shows the total track count next to "Your Library", and it refreshes automatically after scans, additions and removals
@@ -125,7 +126,8 @@ suffix (for example `6.5.1-dev`).
 - Ringtones, alarms, notifications, podcasts, audiobooks and recorder/voice-note files are excluded from library lists automatically
 - Synchronized `.lrc` / `.txt` lyrics with a full lyric pane
 - Tag editor for title / artist / album (where the OS permits MediaStore updates)
-- Home-screen widget with title, artist and transport controls
+- Home-screen widget with album artwork, title, artist and previous/play/next; tapping the artwork or text opens the app, and Settings → Appearance can pin it directly
+- Media notification with large artwork, a music-note small icon, media-style transport actions, the theme accent and public lock-screen visibility
 - Open a local audio file by tapping it in another app
 
 No `INTERNET` permission, no ads, no analytics.
