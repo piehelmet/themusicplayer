@@ -124,6 +124,8 @@ public class MusicService extends MediaBrowserServiceCompat {
     private boolean channelSwap = false;
     private final float[] eqGains = new float[EqProcessor.FREQS.length];
     private boolean eqCustomEnabled = false;
+    private boolean eqParametric = false;
+    private List<ParametricEq.Band> eqBands = new ArrayList<>();
     private float preampDb = 0f;
     private boolean limiterOn = false;
     private boolean skipSilence = false;
@@ -522,6 +524,8 @@ public class MusicService extends MediaBrowserServiceCompat {
         loudnessMb = prefs.getInt("loudness_mb", 0);
         replayGainAlbum = prefs.getBoolean("rg_album", false);
         eqCustomEnabled = prefs.getBoolean("eq_enabled", false);
+        eqParametric = prefs.getBoolean("eq_parametric", false);
+        eqBands = ParametricEq.fromJson(prefs.getString("eq_bands", ""));
         preampDb = prefs.getFloat("preamp_db", 0f);
         limiterOn = prefs.getBoolean("limiter", false);
         crossfeed = prefs.getFloat("crossfeed", 0f);
@@ -694,6 +698,7 @@ public class MusicService extends MediaBrowserServiceCompat {
     private ExoPlayer newPlayer(boolean primary) {
         final EqProcessor eq = new EqProcessor();
         eq.setSettings(eqCustomEnabled, eqGains, preampDb, limiterOn);
+        eq.setParametric(eqParametric, eqBands);
         final BalanceProcessor processor = new BalanceProcessor();
         processor.setChannel(balance, crossfeed, mono, channelSwap);
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(this) {
@@ -2115,17 +2120,23 @@ public class MusicService extends MediaBrowserServiceCompat {
         }
         prefs.edit()
                 .putBoolean("eq_enabled", eqCustomEnabled)
+                .putBoolean("eq_parametric", eqParametric)
                 .putString("eq_gains", sb.toString())
+                .putString("eq_bands", ParametricEq.toJson(eqBands))
                 .putFloat("preamp_db", preampDb)
                 .putBoolean("limiter", limiterOn)
                 .apply();
     }
 
     private void applyEq() {
-        if (eqProcessor != null)
+        if (eqProcessor != null) {
             eqProcessor.setSettings(eqCustomEnabled, eqGains, preampDb, limiterOn);
-        if (incomingEq != null)
+            eqProcessor.setParametric(eqParametric, eqBands);
+        }
+        if (incomingEq != null) {
             incomingEq.setSettings(eqCustomEnabled, eqGains, preampDb, limiterOn);
+            incomingEq.setParametric(eqParametric, eqBands);
+        }
     }
 
     public boolean bassBoostAvailable() { return fx != null && fx.bass != null; }
@@ -2134,6 +2145,8 @@ public class MusicService extends MediaBrowserServiceCompat {
     public int loudnessBoost() { return loudnessMb; }
 
     public boolean eqEnabled() { return eqCustomEnabled; }
+    public boolean eqParametric() { return eqParametric; }
+    public List<ParametricEq.Band> eqBands() { return new ArrayList<>(eqBands); }
     public float[] eqGains() { return eqGains.clone(); }
     public float preampDb() { return preampDb; }
     public boolean limiter() { return limiterOn; }
@@ -2167,8 +2180,22 @@ public class MusicService extends MediaBrowserServiceCompat {
         broadcast();
     }
 
+    public void setEqParametric(boolean on) {
+        eqParametric = on;
+        persistEq();
+        applyEq();
+        broadcast();
+    }
+
+    public void setEqBands(List<ParametricEq.Band> bands) {
+        eqBands = bands == null ? new ArrayList<>() : new ArrayList<>(bands);
+        persistEq();
+        applyEq();
+        broadcast();
+    }
+
     public void setPreamp(float db) {
-        preampDb = Math.max(-12f, Math.min(12f, db));
+        preampDb = Math.max(-24f, Math.min(24f, db));
         persistEq();
         applyEq();
         broadcast();

@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.9.3** (latest) - **user-defined smart playlists**: combine title/artist/album/folder text, year, duration, date added, favourites and played state with AND rules; create, edit and delete them from the Smart picker, and they are included in backups. Also fixes UI-state restore so the last tab, sort, search and smart list survive a restart
+- **v6.10.0** (latest) - **parametric EQ**: up to 16 peaking, low-shelf or high-shelf bands with editable frequency, gain and Q, a shared ±24 dB preamp and limiter, and one-tap **AutoEQ ParametricEQ.txt** import. The original 10-band graphic EQ remains and is bypassed while parametric mode is on
+- **v6.9.3** - **user-defined smart playlists**: combine title/artist/album/folder text, year, duration, date added, favourites and played state with AND rules; create, edit and delete them from the Smart picker, and they are included in backups. Also fixes UI-state restore so the last tab, sort, search and smart list survive a restart
 - **v6.9.2** - backup/restore hardening and a CI quality gate: backups now identify the app and format, show a summary (creation time + contents) before restoring, accept legacy format-1 files, refuse newer formats, validate everything before touching preferences, and include library tag edits. Restore was exercised end-to-end through the document picker. CI now runs unit tests and lint before every build
 - **v6.9.1** - widget and notification polish: the home-screen widget now shows album artwork alongside title/artist and previous/play/next, restores the last track when placed, and can be pinned from Settings → Appearance. Media notifications use a dedicated music-note icon, large artwork, transport actions, lock-screen visibility and the current theme accent; settings values are high-contrast in every theme
 - **v6.9.0** - **CUE sheet albums**: after choosing your music folder once (Settings → Library → Music folder), single-file albums with a `.cue` sheet become individual tracks with the sheet's titles, artists, album, year and track numbers. Playback is clipped to each track's range, so next/previous, queueing and gapless transitions work like separate files
@@ -99,7 +100,7 @@ suffix (for example `6.5.1-dev`).
 - **ReplayGain** volume normalization (track/album tags, with fallback), now peak-aware:
   positive gain is applied as a safe boost without clipping, with a track/album mode toggle; Opus/OGG **R128** gain tags are read as a fallback
 - Equal-power crossfade (no mid-fade loudness dip), effects applied to both players during fades
-- Per-song playback speed 0.5x–2x, a **10-band equalizer** with presets, preamp and soft limiter, plus optional bass boost and loudness sliders in the **Sound** dialog
+- Per-song playback speed 0.5x-2x, a **10-band graphic equalizer** with presets plus a **parametric EQ** (up to 16 peaking/shelf bands, editable frequency/gain/Q and AutoEQ profile import), a shared ±24 dB preamp, soft limiter, and optional bass boost and loudness sliders in the **Sound** dialog
 - **Headphone crossfeed**, mono downmix and left/right swap, and optional **skip silence**
 - **A–B repeat** and per-track **bookmarks** from Settings → Tools; bookmarks resume automatically when a track starts
 - Optional **duck short prompts**: navigation and notification sounds lower the music instead of pausing it, with normal pause on sustained focus loss
@@ -238,7 +239,7 @@ src/com/themusicplayer/app/
     MainActivity.java        UI, browsing, menus, dialogs, animations
     MusicService.java        Media3 playback engine, crossfade, ReplayGain, media session/browser, notification, equalizer
     BalanceProcessor.java    stereo balance, crossfeed, mono and channel swap PCM processor
-    EqProcessor.java         10-band biquad equalizer, preamp and soft limiter PCM processor
+    EqProcessor.java         graphic/parametric biquad equalizer, preamp and soft limiter PCM processor
     Library.java             MediaStore queries, sorting, filtering, grouping, genres
     Art.java                 embedded cover art, cache, colour extraction, rounded covers
     AmbientBackground.java   animated translucent gradient backdrop

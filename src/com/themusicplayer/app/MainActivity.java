@@ -98,6 +98,7 @@ public class MainActivity extends Activity {
     private static final int REQ_EXPORT_M3U = 13;
     private static final int REQ_IMPORT_M3U = 14;
     private static final int REQ_ART_TREE = 15;
+    private static final int REQ_AUTOEQ = 17;
     private static final String[] SORT_NAMES = {"Title", "Artist", "Album", "Duration", "Folder"};
     private static final String[] TABS = {"Songs", "Albums", "Artists", "Genres", "Folders",
             "Playlists", "Queue", "Favorites", "Recent", "Top", "Smart", "Lyrics", "History"};
@@ -155,6 +156,8 @@ public class MainActivity extends Activity {
     private boolean uiRestored = false;
     private int dragFrom = -1;
     private int dragStartY = 0;
+    private LinearLayout paramEditorBox;
+    private AlertDialog paramEditorDialog;
 
     private boolean selecting = false;
     private final Set<Long> selectedIds = new LinkedHashSet<>();
@@ -2852,6 +2855,155 @@ public class MainActivity extends Activity {
         rebuild();
     }
 
+    private interface FloatConsumer { void accept(float value); }
+
+    private void showParametricBands() {
+        if (service == null) { toast("Sound settings unavailable"); return; }
+        paramEditorBox = row(LinearLayout.VERTICAL);
+        paramEditorBox.setPadding(dp(18), dp(8), dp(18), dp(8));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(paramEditorBox);
+        paramEditorDialog = new AlertDialog.Builder(this)
+                .setTitle("Parametric bands")
+                .setView(scroll)
+                .setNegativeButton("Close", null)
+                .create();
+        renderParametricBands();
+        paramEditorDialog.show();
+    }
+
+    private void renderParametricBands() {
+        if (paramEditorBox == null || service == null) return;
+        paramEditorBox.removeAllViews();
+        List<ParametricEq.Band> bands = service.eqBands();
+        if (bands.isEmpty()) {
+            TextView hint = label("No bands yet. Add one or load an AutoEQ profile.",
+                    12, Theme.sub());
+            hint.setPadding(0, dp(6), 0, dp(10));
+            paramEditorBox.addView(hint);
+        }
+        for (int i = 0; i < bands.size(); i++) {
+            final int index = i;
+            final ParametricEq.Band band = bands.get(i);
+            LinearLayout row = row(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(9), 0, dp(9));
+            TextView text = label(band.describe(), 13, Theme.textPrimary());
+            text.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            text.setOnClickListener(v -> askBandType(index));
+            row.addView(text);
+            TextView remove = label("✕", 15, Theme.textPrimary());
+            remove.setAlpha(0.6f);
+            remove.setPadding(dp(10), 0, dp(4), 0);
+            remove.setOnClickListener(v -> {
+                List<ParametricEq.Band> copy = new ArrayList<>(service.eqBands());
+                if (index < copy.size()) copy.remove(index);
+                service.setEqBands(copy);
+                renderParametricBands();
+            });
+            row.addView(remove);
+            paramEditorBox.addView(row);
+            View line = new View(this);
+            line.setBackgroundColor(Theme.rule());
+            LinearLayout.LayoutParams lineParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1);
+            lineParams.leftMargin = dp(4);
+            lineParams.rightMargin = dp(4);
+            line.setLayoutParams(lineParams);
+            paramEditorBox.addView(line);
+        }
+        LinearLayout actions = row(LinearLayout.HORIZONTAL);
+        actions.setPadding(0, dp(10), 0, 0);
+        actions.addView(chip("＋ Add band", false, v -> askBandType(-1)));
+        actions.addView(chip("Load AutoEQ…", false, v -> {
+            if (paramEditorDialog != null) paramEditorDialog.dismiss();
+            importAutoEq();
+        }));
+        paramEditorBox.addView(actions);
+    }
+
+    private void askBandType(final int index) {
+        if (service == null) return;
+        final List<ParametricEq.Band> current = service.eqBands();
+        final ParametricEq.Band existing = index >= 0 && index < current.size()
+                ? current.get(index) : null;
+        final String[] labels = {"Peaking", "Low shelf", "High shelf"};
+        new AlertDialog.Builder(this).setTitle("Filter type")
+                .setItems(labels, (d, w) -> {
+                    final String type = w == 1 ? ParametricEq.LOW_SHELF
+                            : w == 2 ? ParametricEq.HIGH_SHELF : ParametricEq.PEAKING;
+                    final float freq = existing == null ? 1000f : existing.freq;
+                    final float gain = existing == null ? 0f : existing.gainDb;
+                    final float q = existing == null ? 1f : existing.q;
+                    askBandNumber("Frequency", "Hz", freq, 20f, 20000f, f ->
+                            askBandNumber("Gain", "dB", gain, -24f, 24f, g ->
+                                    askBandNumber("Q", "Q factor", q, 0.1f, 10f, qv -> {
+                                        List<ParametricEq.Band> bands =
+                                                new ArrayList<>(service.eqBands());
+                                        ParametricEq.Band band =
+                                                new ParametricEq.Band(type, f, g, qv);
+                                        if (index >= 0 && index < bands.size()) {
+                                            bands.set(index, band);
+                                        } else {
+                                            if (bands.size() >= ParametricEq.MAX_BANDS) {
+                                                toast("Maximum 16 bands");
+                                                return;
+                                            }
+                                            bands.add(band);
+                                        }
+                                        service.setEqBands(bands);
+                                        service.setEqParametric(true);
+                                        service.setEqEnabled(true);
+                                        renderParametricBands();
+                                        toast("Band saved");
+                                    })));
+                }).show();
+    }
+
+    private void askBandNumber(String title, String hint, float current,
+                               float min, float max, final FloatConsumer onValue) {
+        final EditText input = new EditText(this);
+        input.setTextColor(Theme.textPrimary());
+        input.setHint(hint);
+        input.setSelectAllOnFocus(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+        String shown = current == Math.rint(current)
+                ? String.valueOf((int) current)
+                : String.format(java.util.Locale.US, "%.2f", current);
+        input.setText(shown);
+        new AlertDialog.Builder(this).setTitle(title)
+                .setMessage("Range " + trimmed(min) + " to " + trimmed(max))
+                .setView(input)
+                .setPositiveButton("OK", (d, w) -> {
+                    try {
+                        float value = Float.parseFloat(input.getText().toString().trim());
+                        if (value < min || value > max) {
+                            toast("Out of range");
+                            return;
+                        }
+                        onValue.accept(value);
+                    } catch (NumberFormatException e) {
+                        toast("Enter a number");
+                    }
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private static String trimmed(float value) {
+        return value == Math.rint(value) ? String.valueOf((int) value)
+                : String.format(java.util.Locale.US, "%.1f", value);
+    }
+
+    private void importAutoEq() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.setType("*/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(intent, REQ_AUTOEQ);
+    }
+
     private void findDuplicates() {
         Map<String, List<Song>> groups = new HashMap<>();
         for (Song s : allSongs) {
@@ -3067,6 +3219,65 @@ public class MainActivity extends Activity {
             bandValues.add(value);
         }
 
+        box.addView(soundSection("PARAMETRIC EQ"));
+        LinearLayout parametricRow = row(LinearLayout.HORIZONTAL);
+        parametricRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView parametricLabel = label("Use parametric profile", 14, Theme.textPrimary());
+        parametricLabel.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        CheckBox parametric = new CheckBox(this);
+        parametric.setButtonTintList(ColorStateList.valueOf(currentAccent));
+        parametric.setChecked(service.eqParametric());
+        parametricRow.addView(parametricLabel);
+        parametricRow.addView(parametric);
+        box.addView(parametricRow);
+
+        final TextView parametricSummary = label("", 11, Theme.sub());
+        parametricSummary.setPadding(0, dp(2), 0, dp(8));
+        box.addView(parametricSummary);
+
+        final Runnable syncEqMode = () -> {
+            boolean graphicOn = !service.eqParametric();
+            for (SeekBar sb : bandBars) {
+                sb.setEnabled(graphicOn);
+                sb.setAlpha(graphicOn ? 1f : 0.35f);
+            }
+            for (TextView preset : presetChips) {
+                preset.setEnabled(graphicOn);
+                preset.setAlpha(graphicOn ? 1f : 0.35f);
+            }
+            int count = service.eqBands().size();
+            parametricSummary.setText(count == 0
+                    ? "No bands yet — edit or import an AutoEQ profile"
+                    : count + (count == 1 ? " band" : " bands") + " · replaces the graphic bands");
+        };
+        final Runnable syncMode = syncEqMode;
+        parametric.setOnCheckedChangeListener((b, on) -> {
+            service.setEqParametric(on);
+            syncMode.run();
+        });
+        syncMode.run();
+
+        HorizontalScrollView eqTools = new HorizontalScrollView(this);
+        eqTools.setHorizontalScrollBarEnabled(false);
+        LinearLayout eqToolRow = row(LinearLayout.HORIZONTAL);
+        eqToolRow.addView(chip("Edit bands", false, v -> {
+            dialog.dismiss();
+            showParametricBands();
+        }));
+        eqToolRow.addView(chip("Import AutoEQ .txt", false, v -> {
+            dialog.dismiss();
+            importAutoEq();
+        }));
+        eqToolRow.addView(chip("Clear bands", false, v -> {
+            service.setEqBands(new ArrayList<>());
+            parametric.setChecked(false);
+            syncMode.run();
+            toast("Parametric bands cleared");
+        }));
+        eqTools.addView(eqToolRow);
+        box.addView(eqTools);
+
         box.addView(soundSection("PREAMP & LIMITER"));
         LinearLayout preampMeta = row(LinearLayout.HORIZONTAL);
         TextView preampName = label("Preamp", 12, Theme.textPrimary());
@@ -3077,11 +3288,11 @@ public class MainActivity extends Activity {
         preampMeta.addView(preampName);
         preampMeta.addView(preampValue);
         box.addView(preampMeta);
-        SeekBar preamp = soundSlider(240, Math.round(service.preampDb() * 10) + 120);
+        SeekBar preamp = soundSlider(480, Math.round(service.preampDb() * 10) + 240);
         preamp.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 if (!fromUser) return;
-                float db = (p - 120) / 10f;
+                float db = (p - 240) / 10f;
                 service.setPreamp(db);
                 preampValue.setText(String.format(java.util.Locale.US, "%+.1f dB", db));
             }
@@ -3552,6 +3763,22 @@ public class MainActivity extends Activity {
                 Art.setTreeUri(uri);
                 loadLibrary();
                 toast("Artwork and CUE sheets enabled");
+            } else if (req == REQ_AUTOEQ) {
+                if (service == null) { toast("Playback unavailable"); return; }
+                ParametricEq.Profile profile = ParametricEq.parseAutoEq(readText(uri));
+                if (profile.bands.isEmpty()) {
+                    toast("No AutoEQ filters found");
+                    return;
+                }
+                service.setEqBands(profile.bands);
+                if (profile.hasPreamp) service.setPreamp(profile.preampDb);
+                service.setEqParametric(true);
+                service.setEqEnabled(true);
+                toast("Imported " + profile.bands.size() + " bands"
+                        + (profile.hasPreamp
+                        ? String.format(java.util.Locale.US, " · preamp %+.1f dB",
+                        profile.preampDb)
+                        : ""));
             } else if (req == REQ_EXPORT_M3U) {
                 if (pendingExportSongs == null) return;
                 try (OutputStream os = getContentResolver().openOutputStream(uri)) {
