@@ -141,6 +141,7 @@ public class MainActivity extends Activity {
     private Playlists playlists;
     private History history;
     private Favorites favorites;
+    private SmartPlaylists smartPlaylists;
     private SharedPreferences settings;
     private String tab = "Songs";
     private String smartMode = "Never played";
@@ -151,6 +152,7 @@ public class MainActivity extends Activity {
     private int highlightedAccent = 0;
     private boolean animateItems = true;
     private boolean rebuilding = false;
+    private boolean uiRestored = false;
     private int dragFrom = -1;
     private int dragStartY = 0;
 
@@ -210,6 +212,7 @@ public class MainActivity extends Activity {
         playlists = new Playlists(this);
         history = new History(this);
         favorites = new Favorites(this);
+        smartPlaylists = new SmartPlaylists(this);
         settings = getSharedPreferences("tmp_settings", MODE_PRIVATE);
         String savedArtTree = settings.getString("art_tree_uri", "");
         if (savedArtTree != null && !savedArtTree.isEmpty()) {
@@ -744,12 +747,7 @@ public class MainActivity extends Activity {
         folderPicker.setLayoutParams(folderParams);
         folderPicker.setVisibility(View.GONE);
         filterRow.addView(folderPicker);
-        smartPicker = chip("Smart: " + smartMode, false, v -> {
-            int i = Arrays.asList(SMART_MODES).indexOf(smartMode);
-            smartMode = SMART_MODES[(i + 1) % SMART_MODES.length];
-            smartPicker.setText("Smart: " + smartMode);
-            rebuild();
-        });
+        smartPicker = chip("Smart: " + smartMode, false, v -> showSmartChooser());
         LinearLayout.LayoutParams smartParams =
                 (LinearLayout.LayoutParams) smartPicker.getLayoutParams();
         smartParams.width = 0;
@@ -935,11 +933,15 @@ public class MainActivity extends Activity {
         restorePicker(genrePicker, "ui_genre", "Genre: —");
         restorePicker(folderPicker, "ui_folder", "Folder: —");
         smartMode = settings.getString("ui_smart", "Never played");
-        if (!Arrays.asList(SMART_MODES).contains(smartMode)) smartMode = "Never played";
+        if (!Arrays.asList(SMART_MODES).contains(smartMode)
+                && !smartPlaylists.names().contains(smartMode)) {
+            smartMode = "Never played";
+        }
         if (smartPicker != null) smartPicker.setText("Smart: " + smartMode);
         String query = settings.getString("ui_query", "");
         if (query != null && !query.isEmpty()) setQuery(query);
         updateTabs();
+        uiRestored = true;
         rebuild();
     }
 
@@ -949,7 +951,9 @@ public class MainActivity extends Activity {
     }
 
     private void saveUiState() {
-        if (settings == null) return;
+        // The first rebuild happens before restoreUiState; don't overwrite the
+        // saved tab, sort and filter state with defaults.
+        if (settings == null || !uiRestored) return;
         settings.edit()
                 .putString("ui_tab", tab)
                 .putInt("ui_sort_index", sortIndex)
@@ -1733,7 +1737,7 @@ public class MainActivity extends Activity {
                 long cutoff = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000;
                 for (Song s : base) if (s.dateAddedMs >= cutoff) viewSongs.add(s);
                 Collections.sort(viewSongs, (a, b) -> Long.compare(b.dateAddedMs, a.dateAddedMs));
-            } else {
+            } else if ("Top 100".equals(smartMode)) {
                 for (Song s : base) if (playCount(s) > 0) viewSongs.add(s);
                 Collections.sort(viewSongs, (a, b) -> {
                     int ca = playCount(a), cb = playCount(b);
@@ -1744,6 +1748,16 @@ public class MainActivity extends Activity {
                 });
                 if (viewSongs.size() > 100)
                     viewSongs.subList(100, viewSongs.size()).clear();
+            } else {
+                List<SmartPlaylists.Rule> rules = smartPlaylists.rules(smartMode);
+                for (Song s : base) {
+                    if (SmartPlaylists.matches(s, rules, favorites.contains(s.path),
+                            playCount(s))) {
+                        viewSongs.add(s);
+                    }
+                }
+                Collections.sort(viewSongs, (a, b) ->
+                        String.valueOf(a.title).compareToIgnoreCase(String.valueOf(b.title)));
             }
         } else if ("Genres".equals(tab)) {
             String genre = currentGenre();
@@ -1820,6 +1834,9 @@ public class MainActivity extends Activity {
                 return "Everything has been played\nAdd some new music to see it here.";
             if ("Added this month".equals(smartMode))
                 return "Nothing added this month\nNew imports will appear here.";
+            if (!Arrays.asList(SMART_MODES).contains(smartMode))
+                return "No tracks match \"" + smartMode
+                        + "\"\nEdit its conditions or choose another list.";
             return "Nothing played yet\nPlay a few tracks to build your Top 100.";
         }
         if ("Playlists".equals(tab)) {
@@ -2413,6 +2430,222 @@ public class MainActivity extends Activity {
             return true;
         });
         menu.show();
+    }
+
+    // -------------------------------------------------- Smart playlists
+
+    private void showSmartChooser() {
+        final List<String> saved = smartPlaylists.names();
+        final List<String> options = new ArrayList<>(Arrays.asList(SMART_MODES));
+        options.addAll(saved);
+        options.add("Manage smart playlists…");
+        new AlertDialog.Builder(this).setTitle("Smart playlist")
+                .setItems(options.toArray(new String[0]), (d, w) -> {
+                    if (w < SMART_MODES.length) {
+                        selectSmartMode(SMART_MODES[w]);
+                    } else if (w == options.size() - 1) {
+                        manageSmartLists();
+                    } else {
+                        selectSmartMode(saved.get(w - SMART_MODES.length));
+                    }
+                }).show();
+    }
+
+    private void selectSmartMode(String mode) {
+        smartMode = mode;
+        settings.edit().putString("ui_smart", mode).apply();
+        if (smartPicker != null) smartPicker.setText("Smart: " + mode);
+        rebuild();
+    }
+
+    private void manageSmartLists() {
+        final List<String> names = smartPlaylists.names();
+        final List<String> options = new ArrayList<>(names);
+        options.add("New smart playlist…");
+        new AlertDialog.Builder(this).setTitle("Smart playlists")
+                .setItems(options.toArray(new String[0]), (d, w) -> {
+                    if (w == names.size()) {
+                        askSmartName();
+                    } else {
+                        String name = names.get(w);
+                        showSmartEditor(name, smartPlaylists.rules(name), false);
+                    }
+                }).show();
+    }
+
+    private void askSmartName() {
+        final EditText input = new EditText(this);
+        input.setHint("Smart playlist name");
+        input.setTextColor(Theme.textPrimary());
+        new AlertDialog.Builder(this).setTitle("New smart playlist").setView(input)
+                .setPositiveButton("Create", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) { toast("Enter a name"); return; }
+                    if (Arrays.asList(SMART_MODES).contains(name)) {
+                        toast("That name is reserved");
+                        return;
+                    }
+                    if (smartPlaylists.names().contains(name)) {
+                        showSmartEditor(name, smartPlaylists.rules(name), false);
+                    } else {
+                        showSmartEditor(name, new ArrayList<>(), true);
+                    }
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void showSmartEditor(final String name, final List<SmartPlaylists.Rule> draft,
+                                 final boolean isNew) {
+        final LinearLayout box = row(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(4), dp(18), dp(4));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Smart: " + name)
+                .setView(scroll)
+                .setPositiveButton("Save", (d, w) -> {
+                    if (draft.isEmpty()) {
+                        toast("Add at least one condition");
+                        showSmartEditor(name, draft, isNew);
+                        return;
+                    }
+                    smartPlaylists.save(name, draft);
+                    selectSmartMode(name);
+                    toast("Smart playlist saved");
+                })
+                .setNegativeButton("Cancel", null)
+                .setNeutralButton(isNew ? null : "Delete",
+                        (d, w) -> confirmDeleteSmart(name))
+                .create();
+        renderSmartRules(box, name, draft, isNew, dialog);
+        dialog.show();
+    }
+
+    private void renderSmartRules(final LinearLayout box, final String name,
+                                  final List<SmartPlaylists.Rule> draft,
+                                  final boolean isNew, final AlertDialog dialog) {
+        box.removeAllViews();
+        if (draft.isEmpty()) {
+            TextView hint = label("No conditions yet. Add at least one.", 12, Theme.sub());
+            hint.setPadding(0, dp(8), 0, dp(8));
+            box.addView(hint);
+        }
+        for (int i = 0; i < draft.size(); i++) {
+            final int index = i;
+            LinearLayout row = row(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(8), 0, dp(8));
+            TextView text = label("• " + draft.get(i).describe(), 13, Theme.textPrimary());
+            text.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(text);
+            TextView remove = label("✕", 15, Theme.textPrimary());
+            remove.setAlpha(0.6f);
+            remove.setPadding(dp(10), 0, dp(4), 0);
+            remove.setOnClickListener(v -> {
+                draft.remove(index);
+                renderSmartRules(box, name, draft, isNew, dialog);
+            });
+            row.addView(remove);
+            box.addView(row);
+        }
+        TextView add = chip("＋ Add condition", true,
+                v -> askSmartField(name, draft, isNew, dialog, box));
+        LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        addParams.topMargin = dp(12);
+        add.setLayoutParams(addParams);
+        box.addView(add);
+    }
+
+    private void askSmartField(final String name, final List<SmartPlaylists.Rule> draft,
+                               final boolean isNew, final AlertDialog dialog,
+                               final LinearLayout box) {
+        final String[] fields = {"Title", "Artist", "Album", "Folder", "Year",
+                "Duration", "Date added", "Favourite", "Played"};
+        new AlertDialog.Builder(this).setTitle("Add condition")
+                .setItems(fields, (d, w) -> {
+                    if (w == 7) {
+                        draft.add(new SmartPlaylists.Rule("favorite", "is", "true"));
+                        renderSmartRules(box, name, draft, isNew, dialog);
+                    } else if (w == 8) {
+                        new AlertDialog.Builder(this).setTitle("Played")
+                                .setItems(new String[]{"Played", "Never played"}, (d2, w2) -> {
+                                    draft.add(new SmartPlaylists.Rule("played",
+                                            w2 == 0 ? "is" : "isNot", "true"));
+                                    renderSmartRules(box, name, draft, isNew, dialog);
+                                }).show();
+                    } else if (w == 6) {
+                        askSmartValue("added", "within", name, draft, isNew, dialog, box);
+                    } else if (w == 4 || w == 5) {
+                        askSmartOperator(w == 4 ? "year" : "duration", true,
+                                name, draft, isNew, dialog, box);
+                    } else {
+                        String field = w == 0 ? "title" : w == 1 ? "artist"
+                                : w == 2 ? "album" : "folder";
+                        askSmartOperator(field, false, name, draft, isNew, dialog, box);
+                    }
+                }).show();
+    }
+
+    private void askSmartOperator(final String field, final boolean numeric,
+                                  final String name, final List<SmartPlaylists.Rule> draft,
+                                  final boolean isNew, final AlertDialog dialog,
+                                  final LinearLayout box) {
+        final String[] ops = numeric
+                ? new String[]{"atLeast", "atMost", "equals"}
+                : new String[]{"contains", "equals"};
+        String[] labels = numeric
+                ? new String[]{"at least", "at most", "equals"}
+                : new String[]{"contains", "is exactly"};
+        new AlertDialog.Builder(this).setTitle("Condition")
+                .setItems(labels, (d, w) -> askSmartValue(field, ops[w],
+                        name, draft, isNew, dialog, box)).show();
+    }
+
+    private void askSmartValue(final String field, final String op, final String name,
+                               final List<SmartPlaylists.Rule> draft, final boolean isNew,
+                               final AlertDialog dialog, final LinearLayout box) {
+        final EditText input = new EditText(this);
+        input.setTextColor(Theme.textPrimary());
+        input.setHint("year".equals(field) ? "Year"
+                : "duration".equals(field) ? "Minutes"
+                : "added".equals(field) ? "Days" : "Text");
+        if (!"title".equals(field) && !"artist".equals(field)
+                && !"album".equals(field) && !"folder".equals(field)) {
+            input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        }
+        new AlertDialog.Builder(this).setTitle("Value").setView(input)
+                .setPositiveButton("Add", (d, w) -> {
+                    String value = input.getText().toString().trim();
+                    if (value.isEmpty()) { toast("Enter a value"); return; }
+                    if (input.getInputType() == android.text.InputType.TYPE_CLASS_NUMBER) {
+                        try {
+                            Integer.parseInt(value);
+                        } catch (NumberFormatException e) {
+                            toast("Enter a number");
+                            return;
+                        }
+                    }
+                    draft.add(new SmartPlaylists.Rule(field, op, value));
+                    renderSmartRules(box, name, draft, isNew, dialog);
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void confirmDeleteSmart(final String name) {
+        new AlertDialog.Builder(this).setTitle("Delete smart playlist")
+                .setMessage("Delete \"" + name + "\"?")
+                .setPositiveButton("Delete", (d, w) -> {
+                    smartPlaylists.delete(name);
+                    if (name.equals(smartMode)) {
+                        smartMode = "Never played";
+                        settings.edit().putString("ui_smart", smartMode).apply();
+                        if (smartPicker != null)
+                            smartPicker.setText("Smart: " + smartMode);
+                    }
+                    rebuild();
+                    toast("Smart playlist deleted");
+                })
+                .setNegativeButton("Cancel", null).show();
     }
 
     // --------------------------------------------------------- Dialogs
