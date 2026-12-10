@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.9.1** (latest) - widget and notification polish: the home-screen widget now shows album artwork alongside title/artist and previous/play/next, restores the last track when placed, and can be pinned from Settings → Appearance. Media notifications use a dedicated music-note icon, large artwork, transport actions, lock-screen visibility and the current theme accent; settings values are high-contrast in every theme
+- **v6.9.2** (latest) - backup/restore hardening and a CI quality gate: backups now identify the app and format, show a summary (creation time + contents) before restoring, accept legacy format-1 files, refuse newer formats, validate everything before touching preferences, and include library tag edits. Restore was exercised end-to-end through the document picker. CI now runs unit tests and lint before every build
+- **v6.9.1** - widget and notification polish: the home-screen widget now shows album artwork alongside title/artist and previous/play/next, restores the last track when placed, and can be pinned from Settings → Appearance. Media notifications use a dedicated music-note icon, large artwork, transport actions, lock-screen visibility and the current theme accent; settings values are high-contrast in every theme
 - **v6.9.0** - **CUE sheet albums**: after choosing your music folder once (Settings → Library → Music folder), single-file albums with a `.cue` sheet become individual tracks with the sheet's titles, artists, album, year and track numbers. Playback is clipped to each track's range, so next/previous, queueing and gapless transitions work like separate files
 - **v6.8.1** - **batch tag editing**: multi-select any number of tracks and edit artist, album, album artist, genre, year, track and disc together (blank fields keep each track's value, fields select-all on focus). Edits are stored in the app's library because Android 13+ silently ignores third-party MediaStore tag mutations; they are included in backups
 - **v6.8.0** - a dedicated **Settings** screen: playback, audio, library, appearance, tools and backup/restore are grouped into one themed, scrollable panel. The ⋯ menu now keeps just playlist/queue actions, sleep timer, Settings and About
@@ -171,6 +172,12 @@ This produces `app/build/outputs/apk/release/app-release.apk` and copies it to
 `TheMusicPlayer.apk` at the repository root. `gradlew.bat :app:debugApk` does the same for a
 debug build. Everything else (resources, Java, DEX, zipalign, signing) is handled by Android
 Gradle Plugin 9.
+
+### Tests and lint
+
+`gradlew.bat :app:testDebugUnitTest` runs the JVM unit tests (currently CUE sheet parsing) and
+`gradlew.bat :app:lintDebug` runs Android lint. Both run in CI before the release build, and
+lint errors fail the build.
 
 ### Release signing
 

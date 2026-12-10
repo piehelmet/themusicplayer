@@ -74,6 +74,14 @@ jobs:
           Write-Host "Restored release keystore (alias $alias)."
           'signed=true' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
+      - name: Unit tests
+        shell: pwsh
+        run: ./gradlew.bat :app:testDebugUnitTest --stacktrace
+
+      - name: Lint
+        shell: pwsh
+        run: ./gradlew.bat :app:lintDebug --stacktrace
+
       - name: Build
         shell: pwsh
         run: ./gradlew.bat :app:releaseApk --stacktrace

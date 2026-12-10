@@ -6,27 +6,38 @@ import android.content.SharedPreferences;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Whole-app backup: settings, bookmarks, playlists, favourites and history.
- * Values are tagged so booleans, numbers and string sets survive a round trip.
+ * Whole-app backup: settings, bookmarks, playlists, favourites, history and
+ * library tag edits. Values are tagged so booleans, numbers and string sets
+ * survive a round trip.
+ *
+ * Format 1 is the original layout. Restore accepts files without a format
+ * field as format 1 and refuses anything newer than this build understands.
  */
 public final class Backup {
     public static final String[] FILES = {
             "tmp_settings", "tmp_playlists", "tmp_favorites", "tmp_history", "tag_edits"
     };
     private static final int FORMAT = 1;
+    private static final String APP = "TheMusicPlayer";
 
     private Backup() {}
 
     public static String export(Context context) throws Exception {
         JSONObject root = new JSONObject();
         root.put("format", FORMAT);
-        root.put("app", "TheMusicPlayer");
+        root.put("app", APP);
         root.put("created", System.currentTimeMillis());
         JSONObject files = new JSONObject();
 
@@ -59,41 +70,109 @@ public final class Backup {
         return root.toString(2);
     }
 
-    public static void restore(Context context, String json) throws Exception {
-        JSONObject root = new JSONObject(json);
-        if (root.optInt("format", 0) != FORMAT) {
-            throw new IllegalArgumentException("Unsupported backup format");
+    /** One-line summary for the restore confirmation dialog. */
+    public static String describe(String json) throws Exception {
+        JSONObject root = check(json);
+        int format = formatOf(root);
+        StringBuilder summary = new StringBuilder("Format ").append(format);
+        long created = root.optLong("created", 0L);
+        if (created > 0) {
+            summary.append(" · ").append(new SimpleDateFormat(
+                    "d MMM yyyy, HH:mm", Locale.getDefault()).format(new Date(created)));
         }
-        JSONObject files = root.getJSONObject("prefs");
+        JSONObject prefs = root.optJSONObject("prefs");
+        List<String> parts = new ArrayList<>();
+        if (prefs != null) {
+            if (prefs.has("tmp_settings")) parts.add("settings");
+            if (prefs.has("tmp_playlists")) parts.add("playlists");
+            if (prefs.has("tmp_favorites")) parts.add("favourites");
+            if (prefs.has("tmp_history")) parts.add("history");
+            if (prefs.has("tag_edits")) parts.add("tag edits");
+        }
+        if (!parts.isEmpty()) summary.append(" · ").append(String.join(", ", parts));
+        return summary.toString();
+    }
+
+    public static void restore(Context context, String json) throws Exception {
+        JSONObject root = check(json);
+        JSONObject files = root.optJSONObject("prefs");
+        if (files == null) throw new IllegalArgumentException("Backup has no preferences");
+
+        // Parse everything before touching any preferences, so a malformed
+        // file cannot leave the app half-restored.
+        Map<String, Map<String, Object>> parsed = new LinkedHashMap<>();
         for (String file : FILES) {
             JSONObject values = files.optJSONObject(file);
             if (values == null) continue;
-            SharedPreferences prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE);
-            SharedPreferences.Editor editor = prefs.edit().clear();
+            Map<String, Object> entries = new LinkedHashMap<>();
             Iterator<String> keys = values.keys();
             while (keys.hasNext()) {
                 String key = keys.next();
                 JSONObject item = values.optJSONObject(key);
                 if (item == null) continue;
-                String type = item.optString("t", "s");
-                switch (type) {
-                    case "b": editor.putBoolean(key, item.optBoolean("v")); break;
-                    case "i": editor.putInt(key, item.optInt("v")); break;
-                    case "l": editor.putLong(key, item.optLong("v")); break;
-                    case "f": editor.putFloat(key, (float) item.optDouble("v")); break;
-                    case "ss": {
-                        JSONArray array = item.optJSONArray("v");
-                        Set<String> set = new HashSet<>();
-                        if (array != null) {
-                            for (int i = 0; i < array.length(); i++) set.add(array.optString(i));
-                        }
-                        editor.putStringSet(key, set);
-                        break;
-                    }
-                    default: editor.putString(key, item.optString("v")); break;
-                }
+                entries.put(key, valueOf(item));
             }
-            editor.apply();
+            parsed.put(file, entries);
         }
+        if (parsed.isEmpty()) throw new IllegalArgumentException("Backup is empty");
+
+        for (Map.Entry<String, Map<String, Object>> file : parsed.entrySet()) {
+            SharedPreferences prefs = context.getSharedPreferences(
+                    file.getKey(), Context.MODE_PRIVATE);
+            SharedPreferences.Editor editor = prefs.edit().clear();
+            for (Map.Entry<String, Object> entry : file.getValue().entrySet()) {
+                put(editor, entry.getKey(), entry.getValue());
+            }
+            if (!editor.commit()) {
+                throw new IllegalStateException("Could not write " + file.getKey());
+            }
+        }
+    }
+
+    private static JSONObject check(String json) throws Exception {
+        JSONObject root = new JSONObject(json);
+        if (!APP.equals(root.optString("app", ""))) {
+            throw new IllegalArgumentException("Not a The Music Player backup");
+        }
+        int format = formatOf(root);
+        if (format < 1) throw new IllegalArgumentException("Backup format is invalid");
+        if (format > FORMAT) {
+            throw new IllegalArgumentException("Backup was created by a newer app version");
+        }
+        return root;
+    }
+
+    private static int formatOf(JSONObject root) {
+        // Early builds always wrote the field; treat a missing one as format 1.
+        return root.has("format") ? root.optInt("format", 1) : 1;
+    }
+
+    private static Object valueOf(JSONObject item) {
+        String type = item.optString("t", "s");
+        switch (type) {
+            case "b": return item.optBoolean("v");
+            case "i": return item.optInt("v");
+            case "l": return item.optLong("v");
+            case "f": return (float) item.optDouble("v");
+            case "ss": {
+                JSONArray array = item.optJSONArray("v");
+                Set<String> set = new HashSet<>();
+                if (array != null) {
+                    for (int i = 0; i < array.length(); i++) set.add(array.optString(i));
+                }
+                return set;
+            }
+            default: return item.optString("v");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void put(SharedPreferences.Editor editor, String key, Object value) {
+        if (value instanceof Boolean) editor.putBoolean(key, (Boolean) value);
+        else if (value instanceof Integer) editor.putInt(key, (Integer) value);
+        else if (value instanceof Long) editor.putLong(key, (Long) value);
+        else if (value instanceof Float) editor.putFloat(key, (Float) value);
+        else if (value instanceof Set) editor.putStringSet(key, (Set<String>) value);
+        else editor.putString(key, String.valueOf(value));
     }
 }

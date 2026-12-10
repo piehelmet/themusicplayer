@@ -3288,16 +3288,25 @@ public class MainActivity extends Activity {
                 }
             } else if (req == REQ_IMPORT) {
                 final String text = readText(uri);
+                final String summary;
+                try {
+                    summary = Backup.describe(text);
+                } catch (Exception e) {
+                    toast("Not a valid The Music Player backup");
+                    return;
+                }
                 new AlertDialog.Builder(this).setTitle("Restore backup")
-                        .setMessage("This replaces settings, EQ, playlists, favourites, history and "
-                                + "bookmarks. The app will restart to apply everything.")
+                        .setMessage("Backup: " + summary
+                                + "\n\nThis replaces settings, EQ, playlists, favourites, history, "
+                                + "bookmarks and library tag edits. The app will restart to apply "
+                                + "everything.")
                         .setPositiveButton("Restore", (d, w) -> {
                             try {
                                 Backup.restore(this, text);
                                 toast("Backup restored");
                                 restartAfterRestore();
                             } catch (Exception e) {
-                                toast("Not a valid The Music Player backup");
+                                toast("Could not restore this backup");
                             }
                         })
                         .setNegativeButton("Cancel", null).show();

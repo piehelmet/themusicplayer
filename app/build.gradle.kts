@@ -60,6 +60,10 @@ android {
         }
     }
 
+    lint {
+        abortOnError = true
+    }
+
     signingConfigs {
         create("release") {
             if (keystoreProps.isNotEmpty()) {
@@ -113,6 +117,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
     implementation("androidx.media:media:1.7.0")
+    testImplementation("junit:junit:4.13.2")
 }
 
 // Publish the APK at the repo root, matching the previous build script so the
