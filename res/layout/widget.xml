@@ -100,8 +100,8 @@
                 android:id="@+id/widget_toggle"
                 android:layout_width="68dp"
                 android:layout_height="68dp"
-                android:background="@drawable/widget_control_solid"
-                android:padding="13dp"
+                android:background="@drawable/widget_control_bg"
+                android:padding="16dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_widget_play"
                 android:contentDescription="@string/widget_play" />
