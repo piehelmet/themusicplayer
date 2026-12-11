@@ -3077,7 +3077,9 @@ public class MainActivity extends Activity {
 
     private void importAutoEq() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.setType("*/*");
+        // AutoEQ exports plain text; this keeps the picker on documents instead
+        // of remembering the last Audio filter.
+        intent.setType("text/plain");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         startActivityForResult(intent, REQ_AUTOEQ);
     }
@@ -3857,10 +3859,34 @@ public class MainActivity extends Activity {
             byte[] buf = new byte[4096];
             int n;
             while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
-            String text = new String(bos.toByteArray(), StandardCharsets.UTF_8);
-            if (!text.isEmpty() && text.charAt(0) == '\uFEFF') text = text.substring(1);
-            return text;
+            return decodeText(bos.toByteArray());
         }
+    }
+
+    /** Handles UTF-8/UTF-16 text files and strips byte-order marks. */
+    private static String decodeText(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return "";
+        if (bytes.length >= 3 && (bytes[0] & 0xFF) == 0xEF
+                && (bytes[1] & 0xFF) == 0xBB && (bytes[2] & 0xFF) == 0xBF) {
+            return new String(bytes, 3, bytes.length - 3, StandardCharsets.UTF_8);
+        }
+        if (bytes.length >= 2 && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xFE) {
+            return new String(bytes, 2, bytes.length - 2, StandardCharsets.UTF_16LE);
+        }
+        if (bytes.length >= 2 && (bytes[0] & 0xFF) == 0xFE && (bytes[1] & 0xFF) == 0xFF) {
+            return new String(bytes, 2, bytes.length - 2, StandardCharsets.UTF_16BE);
+        }
+        int zeros = 0;
+        for (int i = 1; i < bytes.length; i += 2) if (bytes[i] == 0) zeros++;
+        if (bytes.length > 20 && zeros > bytes.length / 8) {
+            return new String(bytes, StandardCharsets.UTF_16LE);
+        }
+        String text = new String(bytes, StandardCharsets.UTF_8);
+        if (text.indexOf('\uFFFD') >= 0) {
+            text = new String(bytes, StandardCharsets.ISO_8859_1);
+        }
+        if (!text.isEmpty() && text.charAt(0) == '\uFEFF') text = text.substring(1);
+        return text;
     }
 
     private String displayName(Uri uri) {
@@ -3927,7 +3953,7 @@ public class MainActivity extends Activity {
                 if (service == null) { toast("Playback unavailable"); return; }
                 ParametricEq.Profile profile = ParametricEq.parseAutoEq(readText(uri));
                 if (profile.bands.isEmpty()) {
-                    toast("No AutoEQ filters found");
+                    toast("No filters found — use AutoEQ ParametricEQ.txt or GraphicEQ.txt");
                     return;
                 }
                 service.setEqBands(profile.bands);

@@ -112,7 +112,56 @@ public final class ParametricEq {
             bands.add(new Band(type, freq, gainDb, qValue));
             if (bands.size() >= MAX_BANDS) break;
         }
+        if (bands.isEmpty()) parseGraphicEq(text, bands);
         return new Profile(bands, preamp, hasPreamp);
+    }
+
+    /**
+     * AutoEQ also exports GraphicEQ.txt as "freq gain; freq gain; …". Convert
+     * that curve into 10 peaking bands at the app's graphic-EQ frequencies.
+     */
+    private static void parseGraphicEq(String text, List<Band> out) {
+        String data = null;
+        for (String raw : text.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.toLowerCase(Locale.ROOT).startsWith("graphiceq")) {
+                int colon = line.indexOf(':');
+                data = colon >= 0 ? line.substring(colon + 1) : line.substring(9);
+                break;
+            }
+        }
+        if (data == null) return;
+        List<float[]> points = new ArrayList<>();
+        for (String token : data.split(";|\\r?\\n")) {
+            String[] parts = token.trim().split("\\s+");
+            if (parts.length < 2) continue;
+            float f = parseFloat(parts[0], 0f);
+            float g = parseFloat(parts[1], 0f);
+            if (f > 0) points.add(new float[]{f, g});
+        }
+        if (points.size() < 2) return;
+        points.sort((a, b) -> Float.compare(a[0], b[0]));
+        float[] targets = {31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f};
+        for (float target : targets) {
+            out.add(new Band(PEAKING, target, interpolate(points, target), 1.1f));
+        }
+    }
+
+    private static float interpolate(List<float[]> points, float freq) {
+        float[] first = points.get(0);
+        if (freq <= first[0]) return first[1];
+        float[] last = points.get(points.size() - 1);
+        if (freq >= last[0]) return last[1];
+        for (int i = 1; i < points.size(); i++) {
+            float[] right = points.get(i);
+            if (freq > right[0]) continue;
+            float[] left = points.get(i - 1);
+            float span = right[0] - left[0];
+            if (span <= 0f) return right[1];
+            float t = (freq - left[0]) / span;
+            return left[1] + t * (right[1] - left[1]);
+        }
+        return last[1];
     }
 
     public static String toJson(List<Band> bands) {

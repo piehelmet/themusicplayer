@@ -49,6 +49,29 @@ public class ParametricEqTest {
         assertEquals(0.707f, band.q, 0.001f);
     }
 
+    @Test public void convertsGraphicEqCurve() {
+        String graphic = "Preamp: -5.0 dB\n"
+                + "GraphicEQ: 20 -4.0; 1000 3.0; 20000 -6.0\n";
+        ParametricEq.Profile profile = ParametricEq.parseAutoEq(graphic);
+        assertEquals(10, profile.bands.size());
+        assertEquals(-5f, profile.preampDb, 0.01f);
+        ParametricEq.Band mid = profile.bands.get(5); // 1 kHz
+        assertEquals(1000f, mid.freq, 0.1f);
+        assertEquals(3f, mid.gainDb, 0.3f);
+        assertTrue(profile.bands.get(0).gainDb < 0f);
+    }
+
+    @Test public void graphicEqPointsUseInterpolation() {
+        String graphic = "GraphicEQ: 500 0; 2000 8\n";
+        ParametricEq.Profile profile = ParametricEq.parseAutoEq(graphic);
+        ParametricEq.Band at1k = null;
+        for (ParametricEq.Band band : profile.bands) {
+            if (Math.abs(band.freq - 1000f) < 0.1f) at1k = band;
+        }
+        assertTrue(at1k != null);
+        assertEquals(8f / 3f, at1k.gainDb, 0.5f);
+    }
+
     @Test public void ignoresLinesWithoutFilters() {
         ParametricEq.Profile profile = ParametricEq.parseAutoEq(
                 "Preamp: -3 dB\nNo filters here.\n");

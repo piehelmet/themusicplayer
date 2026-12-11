@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.11.0** (latest) - **named EQ profiles** and richer smart playlists: save the current parametric/AutoEQ settings under a name, switch or delete profiles, and have imported AutoEQ files saved automatically under the file's name. Smart playlists gain album artist, play count, last played, format, bitrate and sample-rate conditions. The favourite heart now follows each theme's accent instead of the emoji red
+- **v6.11.1** (latest) - AutoEQ import fixes: the picker now filters plain-text files, accepts UTF-8 and UTF-16, supports ParametricEQ.txt and FixedBandEQ.txt filter lines plus GraphicEQ.txt (converted to 10 peaking bands), and gives a clear message when a file has no filters
+- **v6.11.0** - **named EQ profiles** and richer smart playlists: save the current parametric/AutoEQ settings under a name, switch or delete profiles, and have imported AutoEQ files saved automatically under the file's name. Smart playlists gain album artist, play count, last played, format, bitrate and sample-rate conditions. The favourite heart now follows each theme's accent instead of the emoji red
 - **v6.10.0** - **parametric EQ**: up to 16 peaking, low-shelf or high-shelf bands with editable frequency, gain and Q, a shared ±24 dB preamp and limiter, and one-tap **AutoEQ ParametricEQ.txt** import. The original 10-band graphic EQ remains and is bypassed while parametric mode is on
 - **v6.9.3** - **user-defined smart playlists**: combine title/artist/album/folder text, year, duration, date added, favourites and played state with AND rules; create, edit and delete them from the Smart picker, and they are included in backups. Also fixes UI-state restore so the last tab, sort, search and smart list survive a restart
 - **v6.9.2** - backup/restore hardening and a CI quality gate: backups now identify the app and format, show a summary (creation time + contents) before restoring, accept legacy format-1 files, refuse newer formats, validate everything before touching preferences, and include library tag edits. Restore was exercised end-to-end through the document picker. CI now runs unit tests and lint before every build
@@ -101,7 +102,7 @@ suffix (for example `6.5.1-dev`).
 - **ReplayGain** volume normalization (track/album tags, with fallback), now peak-aware:
   positive gain is applied as a safe boost without clipping, with a track/album mode toggle; Opus/OGG **R128** gain tags are read as a fallback
 - Equal-power crossfade (no mid-fade loudness dip), effects applied to both players during fades
-- Per-song playback speed 0.5x-2x, a **10-band graphic equalizer** with presets plus a **parametric EQ** (up to 16 peaking/shelf bands, editable frequency/gain/Q, AutoEQ profile import and named profile save/load), a shared ±24 dB preamp, soft limiter, and optional bass boost and loudness sliders in the **Sound** dialog
+- Per-song playback speed 0.5x-2x, a **10-band graphic equalizer** with presets plus a **parametric EQ** (up to 16 peaking/shelf bands, editable frequency/gain/Q, AutoEQ ParametricEQ/FixedBandEQ/GraphicEQ import, and named profile save/load), a shared ±24 dB preamp, soft limiter, and optional bass boost and loudness sliders in the **Sound** dialog
 - **Headphone crossfeed**, mono downmix and left/right swap, and optional **skip silence**
 - **A–B repeat** and per-track **bookmarks** from Settings → Tools; bookmarks resume automatically when a track starts
 - Optional **duck short prompts**: navigation and notification sounds lower the music instead of pausing it, with normal pause on sustained focus loss
