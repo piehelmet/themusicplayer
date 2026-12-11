@@ -10,6 +10,7 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.View;
 import android.widget.RemoteViews;
 
 import org.json.JSONArray;
@@ -63,7 +64,9 @@ public class MusicWidget extends AppWidgetProvider {
         ART_LOADER.execute(() -> {
             Bitmap art = artwork(app, song);
             if (art == null) return;
-            Bitmap small = Bitmap.createScaledBitmap(art, 128, 128, true);
+            // 400px is large enough for a full-bleed card while staying well
+            // under the RemoteViews binder limit.
+            Bitmap small = Bitmap.createScaledBitmap(art, 400, 400, true);
             synchronized (MusicWidget.class) { lastArt = small; }
             refresh(app, title, sub, playing, small, accent, position, duration);
         });
@@ -84,11 +87,14 @@ public class MusicWidget extends AppWidgetProvider {
         int[] ids = manager.getAppWidgetIds(new ComponentName(context, MusicWidget.class));
         if (ids == null || ids.length == 0) return;
         for (int id : ids) {
-            if (layoutFor(context, manager, id) != R.layout.widget) continue;
-            RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget);
+            int layout = layoutFor(context, manager, id);
+            if (layout == R.layout.widget_compact) continue;
+            RemoteViews views = new RemoteViews(context.getPackageName(), layout);
             views.setProgressBar(R.id.widget_progress, 1000, progress(position, duration), false);
-            views.setTextViewText(R.id.widget_elapsed, time(position));
-            views.setTextViewText(R.id.widget_duration, time(duration));
+            if (layout == R.layout.widget) {
+                views.setTextViewText(R.id.widget_elapsed, time(position));
+                views.setTextViewText(R.id.widget_duration, time(duration));
+            }
             try {
                 manager.partiallyUpdateAppWidget(id, views);
             } catch (Exception ignored) {}
@@ -117,48 +123,59 @@ public class MusicWidget extends AppWidgetProvider {
 
         views.setInt(R.id.widget_root, "setBackgroundResource",
                 light ? R.drawable.widget_bg_light : R.drawable.widget_bg);
+
+        // Full-bleed cover: white text over a scrim. Without art the card
+        // falls back to the theme colours and a plain panel.
+        boolean hasArt = art != null;
+        if (hasArt) {
+            try {
+                views.setImageViewBitmap(R.id.widget_back, art);
+            } catch (Exception e) {
+                hasArt = false;
+            }
+        }
+        views.setViewVisibility(R.id.widget_back, hasArt ? View.VISIBLE : View.GONE);
+        views.setViewVisibility(R.id.widget_scrim, hasArt ? View.VISIBLE : View.GONE);
+
+        int titleColor = hasArt ? 0xFFFFFFFF : ink;
+        int bodyColor = hasArt ? 0xE6FFFFFF : subColor;
         views.setTextViewText(R.id.widget_title,
                 title == null || title.isEmpty() ? "The music player" : title);
-        views.setTextColor(R.id.widget_title, ink);
+        views.setTextColor(R.id.widget_title, titleColor);
         views.setTextViewText(R.id.widget_sub,
                 sub == null || sub.isEmpty() ? "Tap to play" : sub);
-        views.setTextColor(R.id.widget_sub, subColor);
+        views.setTextColor(R.id.widget_sub, bodyColor);
 
         views.setImageViewResource(R.id.widget_toggle,
                 playing ? R.drawable.ic_widget_pause : R.drawable.ic_widget_play);
-        views.setInt(R.id.widget_prev, "setColorFilter", ink);
-        views.setInt(R.id.widget_next, "setColorFilter", ink);
-        views.setInt(R.id.widget_toggle, "setColorFilter", tint);
-        views.setInt(R.id.widget_toggle, "setBackgroundResource",
-                light ? R.drawable.widget_control_bg_light : R.drawable.widget_control_bg);
-        views.setInt(R.id.widget_art, "setBackgroundResource",
-                light ? R.drawable.widget_art_bg_light : R.drawable.widget_art_bg);
-
-        if (art != null) {
-            try {
-                views.setImageViewBitmap(R.id.widget_art, art);
-            } catch (Exception e) {
-                views.setImageViewResource(R.id.widget_art,
-                        light ? R.drawable.ic_note_dark : R.drawable.ic_note);
-            }
+        views.setInt(R.id.widget_prev, "setColorFilter", hasArt ? 0xFFFFFFFF : ink);
+        views.setInt(R.id.widget_next, "setColorFilter", hasArt ? 0xFFFFFFFF : ink);
+        if (hasArt) {
+            // Solid white disc with a dark glyph reads over any cover.
+            views.setInt(R.id.widget_toggle, "setBackgroundResource",
+                    R.drawable.widget_control_solid);
+            views.setInt(R.id.widget_toggle, "setColorFilter", 0xE6000000);
         } else {
-            views.setImageViewResource(R.id.widget_art,
-                    light ? R.drawable.ic_note_dark : R.drawable.ic_note);
+            views.setInt(R.id.widget_toggle, "setBackgroundResource",
+                    light ? R.drawable.widget_control_bg_light : R.drawable.widget_control_bg);
+            views.setInt(R.id.widget_toggle, "setColorFilter", tint);
         }
 
-        if (layout == R.layout.widget) {
+        if (layout != R.layout.widget_compact) {
             views.setProgressBar(R.id.widget_progress, 1000, progress(position, duration), false);
+        }
+        if (layout == R.layout.widget) {
             views.setTextViewText(R.id.widget_elapsed, time(position));
             views.setTextViewText(R.id.widget_duration, time(duration));
-            views.setTextColor(R.id.widget_elapsed, subColor);
-            views.setTextColor(R.id.widget_duration, subColor);
+            views.setTextColor(R.id.widget_elapsed, bodyColor);
+            views.setTextColor(R.id.widget_duration, bodyColor);
         }
 
         int flag = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
         PendingIntent open = PendingIntent.getActivity(c, 1,
                 new Intent(c, MainActivity.class), flag);
         views.setOnClickPendingIntent(R.id.widget_root, open);
-        views.setOnClickPendingIntent(R.id.widget_art, open);
+        views.setOnClickPendingIntent(R.id.widget_back, open);
         views.setOnClickPendingIntent(R.id.widget_title, open);
         views.setOnClickPendingIntent(R.id.widget_sub, open);
         views.setOnClickPendingIntent(R.id.widget_prev, pi(c, MusicService.ACTION_PREV, 2));
@@ -171,7 +188,10 @@ public class MusicWidget extends AppWidgetProvider {
         try {
             Bundle options = manager.getAppWidgetOptions(id);
             int height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0);
-            return height > 0 && height < 100 ? R.layout.widget_compact : R.layout.widget;
+            int width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0);
+            if (height > 0 && height < 100) return R.layout.widget_compact;
+            if (width > 0 && width < 200) return R.layout.widget_square;
+            return R.layout.widget;
         } catch (Exception e) {
             return R.layout.widget;
         }
