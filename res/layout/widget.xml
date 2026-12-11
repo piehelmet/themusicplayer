@@ -90,8 +90,8 @@
                 android:id="@+id/widget_prev"
                 android:layout_width="52dp"
                 android:layout_height="52dp"
-                android:background="@null"
-                android:padding="10dp"
+                android:background="@drawable/widget_control_bg"
+                android:padding="13dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_widget_prev"
                 android:contentDescription="@string/widget_prev" />
@@ -110,8 +110,8 @@
                 android:id="@+id/widget_next"
                 android:layout_width="52dp"
                 android:layout_height="52dp"
-                android:background="@null"
-                android:padding="10dp"
+                android:background="@drawable/widget_control_bg"
+                android:padding="13dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_widget_next"
                 android:contentDescription="@string/widget_next" />

@@ -7,8 +7,10 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.RemoteViews;
@@ -150,15 +152,17 @@ public class MusicWidget extends AppWidgetProvider {
                 playing ? R.drawable.ic_widget_pause : R.drawable.ic_widget_play);
         views.setInt(R.id.widget_prev, "setColorFilter", hasArt ? 0xFFFFFFFF : ink);
         views.setInt(R.id.widget_next, "setColorFilter", hasArt ? 0xFFFFFFFF : ink);
-        if (hasArt) {
-            // Solid white disc with a dark glyph reads over any cover.
+        // Match the player: filled accent disc with an on-accent glyph.
+        // Background tinting became remotable in Android 12; older hosts get
+        // the solid white disc, which stays legible over any cover.
+        if (Build.VERSION.SDK_INT >= 31) {
+            views.setColorStateList(R.id.widget_toggle, "setBackgroundTintList",
+                    ColorStateList.valueOf(tint));
+            views.setInt(R.id.widget_toggle, "setColorFilter", Theme.onAccent());
+        } else {
             views.setInt(R.id.widget_toggle, "setBackgroundResource",
                     R.drawable.widget_control_solid);
             views.setInt(R.id.widget_toggle, "setColorFilter", 0xE6000000);
-        } else {
-            views.setInt(R.id.widget_toggle, "setBackgroundResource",
-                    light ? R.drawable.widget_control_bg_light : R.drawable.widget_control_bg);
-            views.setInt(R.id.widget_toggle, "setColorFilter", tint);
         }
 
         if (layout != R.layout.widget_compact) {

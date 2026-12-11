@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.11.3** (latest) - **album-art widget**: the home-screen widget is now built around the cover itself — the artwork fills the whole card behind a gradient scrim, with title/artist, a progress line with elapsed and duration, and large previous/play/next controls. A solid white play disc stays legible over any cover, and separate wide (4×2), square (2×2) and compact (3×1) layouts are chosen automatically, so it looks right at every size and can be resized down to two cells
+- **v6.11.4** (latest) - the widget's transport controls now match the in-app player: a filled accent play/pause disc with an on-accent glyph, and outlined circular previous/next buttons
+- **v6.11.3** - **album-art widget**: the home-screen widget is now built around the cover itself — the artwork fills the whole card behind a gradient scrim, with title/artist, a progress line with elapsed and duration, and large previous/play/next controls. A solid white play disc stays legible over any cover, and separate wide (4×2), square (2×2) and compact (3×1) layouts are chosen automatically, so it looks right at every size and can be resized down to two cells
 - **v6.11.2** - **redesigned home-screen widget**: a larger 4×2 card with album art, title/artist, a live progress bar with elapsed/duration and prev/play/next controls, plus a compact 3×1 layout when the widget is short. Colours follow the active theme (including light themes) and change immediately when the theme is switched. Also fixes the default Obsidian secondary-text colours, which were missing their alpha channel and rendered invisible
 - **v6.11.1** - AutoEQ import fixes: the picker now filters plain-text files, accepts UTF-8 and UTF-16, supports ParametricEQ.txt and FixedBandEQ.txt filter lines plus GraphicEQ.txt (converted to 10 peaking bands), and gives a clear message when a file has no filters
 - **v6.11.0** - **named EQ profiles** and richer smart playlists: save the current parametric/AutoEQ settings under a name, switch or delete profiles, and have imported AutoEQ files saved automatically under the file's name. Smart playlists gain album artist, play count, last played, format, bitrate and sample-rate conditions. The favourite heart now follows each theme's accent instead of the emoji red
@@ -134,7 +135,7 @@ suffix (for example `6.5.1-dev`).
 - Ringtones, alarms, notifications, podcasts, audiobooks and recorder/voice-note files are excluded from library lists automatically
 - Synchronized `.lrc` / `.txt` lyrics with a full lyric pane
 - Tag editor for title / artist / album (where the OS permits MediaStore updates)
-- Home-screen widget with full-bleed album artwork behind a scrim, title/artist, a live progress line with elapsed/duration and large previous/play/next controls; wide, square and compact layouts are chosen to fit the placed size, tapping the artwork or text opens the app, and Settings → Appearance can pin it directly
+- Home-screen widget with full-bleed album artwork behind a scrim, title/artist, a live progress line with elapsed/duration and large previous/play/next controls styled like the player (accent-filled play disc, outlined circular skip buttons); wide, square and compact layouts are chosen to fit the placed size, tapping the artwork or text opens the app, and Settings → Appearance can pin it directly
 - Media notification with large artwork, a music-note small icon, media-style transport actions, the theme accent and public lock-screen visibility
 - Open a local audio file by tapping it in another app
 
