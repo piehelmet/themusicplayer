@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.11.5** (latest) - widget transport refinements: previous/next use double-chevron skip icons, play/pause sits on a translucent disc, and all three circular outlines are tinted with the current accent colour
+- **v6.11.6** (latest) - fixes the widget chevrons: rewind now points left and skip points right
+- **v6.11.5** - widget transport refinements: previous/next use double-chevron skip icons, play/pause sits on a translucent disc, and all three circular outlines are tinted with the current accent colour
 - **v6.11.4** - the widget's transport controls now match the in-app player: a filled accent play/pause disc with an on-accent glyph, and outlined circular previous/next buttons
 - **v6.11.3** - **album-art widget**: the home-screen widget is now built around the cover itself — the artwork fills the whole card behind a gradient scrim, with title/artist, a progress line with elapsed and duration, and large previous/play/next controls. A solid white play disc stays legible over any cover, and separate wide (4×2), square (2×2) and compact (3×1) layouts are chosen automatically, so it looks right at every size and can be resized down to two cells
 - **v6.11.2** - **redesigned home-screen widget**: a larger 4×2 card with album art, title/artist, a live progress bar with elapsed/duration and prev/play/next controls, plus a compact 3×1 layout when the widget is short. Colours follow the active theme (including light themes) and change immediately when the theme is switched. Also fixes the default Obsidian secondary-text colours, which were missing their alpha channel and rendered invisible
