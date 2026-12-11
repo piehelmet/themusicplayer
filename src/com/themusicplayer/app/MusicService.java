@@ -126,6 +126,7 @@ public class MusicService extends MediaBrowserServiceCompat {
     private boolean eqCustomEnabled = false;
     private boolean eqParametric = false;
     private List<ParametricEq.Band> eqBands = new ArrayList<>();
+    private String eqProfileName;
     private float preampDb = 0f;
     private boolean limiterOn = false;
     private boolean skipSilence = false;
@@ -526,6 +527,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         eqCustomEnabled = prefs.getBoolean("eq_enabled", false);
         eqParametric = prefs.getBoolean("eq_parametric", false);
         eqBands = ParametricEq.fromJson(prefs.getString("eq_bands", ""));
+        eqProfileName = prefs.getString("eq_profile_name", "");
         preampDb = prefs.getFloat("preamp_db", 0f);
         limiterOn = prefs.getBoolean("limiter", false);
         crossfeed = prefs.getFloat("crossfeed", 0f);
@@ -1057,7 +1059,7 @@ public class MusicService extends MediaBrowserServiceCompat {
         if (autoSongs != null && now - autoSongsAt <= 60_000L) return autoSongs;
         List<Song> songs;
         try {
-            songs = Library.exclude(Library.load(this), excludedFolders());
+            songs = Library.exclude(Library.loadBasic(this), excludedFolders());
             String tree = getSharedPreferences("tmp_settings", MODE_PRIVATE)
                     .getString("art_tree_uri", "");
             if (tree != null && !tree.isEmpty()) {
@@ -2123,6 +2125,7 @@ public class MusicService extends MediaBrowserServiceCompat {
                 .putBoolean("eq_parametric", eqParametric)
                 .putString("eq_gains", sb.toString())
                 .putString("eq_bands", ParametricEq.toJson(eqBands))
+                .putString("eq_profile_name", eqProfileName == null ? "" : eqProfileName)
                 .putFloat("preamp_db", preampDb)
                 .putBoolean("limiter", limiterOn)
                 .apply();
@@ -2147,6 +2150,14 @@ public class MusicService extends MediaBrowserServiceCompat {
     public boolean eqEnabled() { return eqCustomEnabled; }
     public boolean eqParametric() { return eqParametric; }
     public List<ParametricEq.Band> eqBands() { return new ArrayList<>(eqBands); }
+    public String eqProfileName() {
+        return eqProfileName == null || eqProfileName.isEmpty() ? null : eqProfileName;
+    }
+    public void setEqProfileName(String name) {
+        eqProfileName = name == null || name.trim().isEmpty() ? null : name.trim();
+        persistEq();
+        broadcast();
+    }
     public float[] eqGains() { return eqGains.clone(); }
     public float preampDb() { return preampDb; }
     public boolean limiter() { return limiterOn; }
@@ -2475,7 +2486,7 @@ public class MusicService extends MediaBrowserServiceCompat {
                     byName = new HashMap<>();
                     try {
                         Set<String> excluded = excludedFolders();
-                        for (Song lib : Library.exclude(Library.load(this), excluded)) {
+                        for (Song lib : Library.exclude(Library.loadBasic(this), excluded)) {
                             if (lib.fileName != null) byName.putIfAbsent(lib.fileName, lib);
                         }
                     } catch (Exception ignored) {}
@@ -2531,9 +2542,9 @@ public class MusicService extends MediaBrowserServiceCompat {
         if (!MusicWidget.hasWidgets(this)) return;
         Song s = current();
         try {
-            Bitmap art = s == null ? null : Art.get(this, s);
-            MusicWidget.refresh(this, s == null ? "The music player" : s.title,
-                    s == null ? "Nothing selected" : s.artist, isPlaying(), art, accent);
+            MusicWidget.refreshAsync(this, s,
+                    s == null ? "The music player" : s.title,
+                    s == null ? "Nothing selected" : s.artist, isPlaying(), accent);
         } catch (Exception ignored) {}
     }
 

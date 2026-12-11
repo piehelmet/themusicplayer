@@ -28,7 +28,7 @@ import java.util.Set;
 public final class Backup {
     public static final String[] FILES = {
             "tmp_settings", "tmp_playlists", "tmp_favorites", "tmp_history", "tag_edits",
-            "tmp_smart"
+            "tmp_smart", "tmp_eq_profiles"
     };
     private static final int FORMAT = 1;
     private static final String APP = "TheMusicPlayer";
@@ -89,6 +89,8 @@ public final class Backup {
             if (prefs.has("tmp_favorites")) parts.add("favourites");
             if (prefs.has("tmp_history")) parts.add("history");
             if (prefs.has("tag_edits")) parts.add("tag edits");
+            if (prefs.has("tmp_smart")) parts.add("smart playlists");
+            if (prefs.has("tmp_eq_profiles")) parts.add("EQ profiles");
         }
         if (!parts.isEmpty()) summary.append(" · ").append(String.join(", ", parts));
         return summary.toString();

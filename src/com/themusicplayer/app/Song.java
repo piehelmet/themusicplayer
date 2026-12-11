@@ -25,6 +25,9 @@ public class Song {
     public final long cueStartMs;
     public final long cueEndMs;
     public final String cueKey;
+    public final String format;
+    public final int bitrateKbps;
+    public final int sampleRateHz;
 
     /** Compact constructor used by history/session restore and file intents. */
     public Song(long id, String title, String artist, String album, String path, long durationMs) {
@@ -34,12 +37,20 @@ public class Song {
     public Song(long id, String title, String artist, String album, String albumArtist,
                 String path, long durationMs, int track, int disc, int year, long dateAddedMs) {
         this(id, title, artist, album, albumArtist, path, durationMs, track, disc, year,
-                dateAddedMs, -1, -1, null);
+                dateAddedMs, -1, -1, null, "", 0, 0);
     }
 
     public Song(long id, String title, String artist, String album, String albumArtist,
                 String path, long durationMs, int track, int disc, int year, long dateAddedMs,
                 long cueStartMs, long cueEndMs, String cueKey) {
+        this(id, title, artist, album, albumArtist, path, durationMs, track, disc, year,
+                dateAddedMs, cueStartMs, cueEndMs, cueKey, "", 0, 0);
+    }
+
+    public Song(long id, String title, String artist, String album, String albumArtist,
+                String path, long durationMs, int track, int disc, int year, long dateAddedMs,
+                long cueStartMs, long cueEndMs, String cueKey,
+                String format, int bitrateKbps, int sampleRateHz) {
         this.id = id;
         this.title = title;
         this.artist = artist;
@@ -54,6 +65,9 @@ public class Song {
         this.cueStartMs = cueStartMs;
         this.cueEndMs = cueEndMs;
         this.cueKey = cueKey;
+        this.format = format == null ? "" : format;
+        this.bitrateKbps = bitrateKbps;
+        this.sampleRateHz = sampleRateHz;
         File f = new File(path == null ? "" : path);
         this.fileName = f.getName();
         this.folder = f.getParent() == null ? "/" : f.getParent();

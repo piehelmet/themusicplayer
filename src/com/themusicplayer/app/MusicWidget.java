@@ -17,14 +17,41 @@ import org.json.JSONObject;
 /** Home-screen widget: current artwork, track and transport controls. */
 public class MusicWidget extends AppWidgetProvider {
     private static final int FALLBACK_ACCENT = 0xFF22D3EE;
+    private static final java.util.concurrent.ExecutorService ART_LOADER =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static Bitmap lastArt;
 
     @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
         Song song = sessionSong(context);
-        Bitmap art = song == null ? null : artwork(context, song);
         String title = song == null ? "The music player" : song.title;
         String sub = song == null ? "Tap to play" : song.artist;
+        // Never decode artwork in the widget broadcast; use the last cover, then refresh.
         for (int id : ids)
-            update(context, manager, id, title, sub, false, art, FALLBACK_ACCENT);
+            update(context, manager, id, title, sub, false, cachedArt(), FALLBACK_ACCENT);
+        if (song != null) loadArt(context, song, title, sub, false, FALLBACK_ACCENT);
+    }
+
+    /** Posts the text update now and the artwork once it has been decoded. */
+    static void refreshAsync(Context context, Song song, String title, String sub,
+                             boolean playing, int accent) {
+        refresh(context, title, sub, playing, cachedArt(), accent);
+        if (song != null) loadArt(context, song, title, sub, playing, accent);
+    }
+
+    private static void loadArt(Context context, Song song, String title, String sub,
+                                boolean playing, int accent) {
+        final Context app = context.getApplicationContext();
+        ART_LOADER.execute(() -> {
+            Bitmap art = artwork(app, song);
+            if (art == null) return;
+            Bitmap small = Bitmap.createScaledBitmap(art, 128, 128, true);
+            synchronized (MusicWidget.class) { lastArt = small; }
+            refresh(app, title, sub, playing, small, accent);
+        });
+    }
+
+    private static Bitmap cachedArt() {
+        synchronized (MusicWidget.class) { return lastArt; }
     }
 
     static void refresh(Context context, String title, String sub, boolean playing,

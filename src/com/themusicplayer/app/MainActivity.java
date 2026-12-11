@@ -40,9 +40,12 @@ import android.os.Looper;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.text.Editable;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.text.format.DateUtils;
+import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.Menu;
 import android.view.SubMenu;
@@ -143,6 +146,7 @@ public class MainActivity extends Activity {
     private History history;
     private Favorites favorites;
     private SmartPlaylists smartPlaylists;
+    private EqProfiles eqProfiles;
     private SharedPreferences settings;
     private String tab = "Songs";
     private String smartMode = "Never played";
@@ -162,7 +166,7 @@ public class MainActivity extends Activity {
     private boolean selecting = false;
     private final Set<Long> selectedIds = new LinkedHashSet<>();
     private LinearLayout selectionBar;
-    private TextView selectionCount, selectionRemove, favoriteButton;
+    private TextView selectionCount, selectionRemove, favoriteButton, selectionFavoriteButton;
     private List<Song> pendingExportSongs;
     private Object backCallback;
 
@@ -216,6 +220,7 @@ public class MainActivity extends Activity {
         history = new History(this);
         favorites = new Favorites(this);
         smartPlaylists = new SmartPlaylists(this);
+        eqProfiles = new EqProfiles(this);
         settings = getSharedPreferences("tmp_settings", MODE_PRIVATE);
         String savedArtTree = settings.getString("art_tree_uri", "");
         if (savedArtTree != null && !savedArtTree.isEmpty()) {
@@ -858,7 +863,9 @@ public class MainActivity extends Activity {
         selectionActions.addView(chip("Queue", false, v -> selectionAddToQueue()));
         selectionActions.addView(chip("Playlist", false, v -> selectionAddToPlaylist()));
         selectionActions.addView(chip("Tags", false, v -> batchEditTags()));
-        selectionActions.addView(chip("♥", false, v -> selectionFavorite()));
+        selectionFavoriteButton = chip("\u2665\uFE0E", false, v -> selectionFavorite());
+        selectionFavoriteButton.setTextColor(currentAccent);
+        selectionActions.addView(selectionFavoriteButton);
         selectionRemove = chip("Remove", false, v -> selectionRemove());
         selectionActions.addView(selectionRemove);
         selectionActions.addView(chip("✕", false, v -> exitSelection()));
@@ -1107,7 +1114,7 @@ public class MainActivity extends Activity {
         visualizerButton = chip(visualizerOn ? "Visualizer ✓" : "Visualizer", visualizerOn,
                 v -> toggleVisualizer());
         switches.addView(visualizerButton);
-        favoriteButton = chip("♥ Favorite", false, v -> toggleFavoriteCurrent());
+        favoriteButton = chip("\u2665\uFE0E Favorite", false, v -> toggleFavoriteCurrent());
         switches.addView(favoriteButton);
         HorizontalScrollView switchScroll = new HorizontalScrollView(this);
         switchScroll.setHorizontalScrollBarEnabled(false);
@@ -1470,6 +1477,19 @@ public class MainActivity extends Activity {
         accentAnimator.start();
     }
 
+    /** Heart follows the active theme/accent; the word keeps normal contrast. */
+    private void applyFavoriteButton(boolean fav, int accent) {
+        if (favoriteButton == null) return;
+        favoriteButton.setTag(fav);
+        favoriteButton.setBackground(Glass.chip(fav, accent));
+        SpannableString text = new SpannableString(
+                "\u2665\uFE0E" + (fav ? " Saved" : " Favorite"));
+        text.setSpan(new ForegroundColorSpan(fav ? Theme.chipText(true) : accent),
+                0, 2, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        favoriteButton.setText(text);
+        favoriteButton.setTextColor(fav ? Theme.chipText(true) : Theme.textPrimary());
+    }
+
     private void applyAccent(int c) {
         ambient.setAccent(c);
         miniProgress.setBackgroundColor(c);
@@ -1491,9 +1511,9 @@ public class MainActivity extends Activity {
         visualizerButton.setTextColor(Theme.chipText(visualizerOn));
         if (favoriteButton != null) {
             boolean fav = Boolean.TRUE.equals(favoriteButton.getTag());
-            favoriteButton.setBackground(Glass.chip(fav, c));
-            favoriteButton.setTextColor(Theme.chipText(fav));
+            applyFavoriteButton(fav, c);
         }
+        if (selectionFavoriteButton != null) selectionFavoriteButton.setTextColor(c);
         if (visualizer != null) visualizer.setAccent(c);
 
         sortButton.setBackground(Glass.chip(false, c));
@@ -1755,7 +1775,7 @@ public class MainActivity extends Activity {
                 List<SmartPlaylists.Rule> rules = smartPlaylists.rules(smartMode);
                 for (Song s : base) {
                     if (SmartPlaylists.matches(s, rules, favorites.contains(s.path),
-                            playCount(s))) {
+                            playCount(s), lastPlayed(s))) {
                         viewSongs.add(s);
                     }
                 }
@@ -1827,7 +1847,7 @@ public class MainActivity extends Activity {
         if (!q.isEmpty())
             return "No matches for \"" + q + "\"\nTry another search or clear the filter.";
         if ("Favorites".equals(tab))
-            return "No favourites yet\nTap ♥ on a song, or use its ⋯ menu.";
+            return "No favourites yet\nTap \u2665\uFE0E on a song, or use its \u22EF menu.";
         if ("Top".equals(tab))
             return "Nothing played yet\nTracks you play will appear here.";
         if ("Recent".equals(tab))
@@ -2563,29 +2583,76 @@ public class MainActivity extends Activity {
     private void askSmartField(final String name, final List<SmartPlaylists.Rule> draft,
                                final boolean isNew, final AlertDialog dialog,
                                final LinearLayout box) {
-        final String[] fields = {"Title", "Artist", "Album", "Folder", "Year",
-                "Duration", "Date added", "Favourite", "Played"};
+        final String[] fields = {"Title", "Artist", "Album", "Folder", "Album artist",
+                "Year", "Duration", "Play count", "Date added", "Last played",
+                "Format", "Bitrate", "Sample rate", "Favourite", "Played"};
         new AlertDialog.Builder(this).setTitle("Add condition")
                 .setItems(fields, (d, w) -> {
-                    if (w == 7) {
-                        draft.add(new SmartPlaylists.Rule("favorite", "is", "true"));
-                        renderSmartRules(box, name, draft, isNew, dialog);
-                    } else if (w == 8) {
-                        new AlertDialog.Builder(this).setTitle("Played")
-                                .setItems(new String[]{"Played", "Never played"}, (d2, w2) -> {
-                                    draft.add(new SmartPlaylists.Rule("played",
-                                            w2 == 0 ? "is" : "isNot", "true"));
-                                    renderSmartRules(box, name, draft, isNew, dialog);
-                                }).show();
-                    } else if (w == 6) {
-                        askSmartValue("added", "within", name, draft, isNew, dialog, box);
-                    } else if (w == 4 || w == 5) {
-                        askSmartOperator(w == 4 ? "year" : "duration", true,
-                                name, draft, isNew, dialog, box);
-                    } else {
-                        String field = w == 0 ? "title" : w == 1 ? "artist"
-                                : w == 2 ? "album" : "folder";
-                        askSmartOperator(field, false, name, draft, isNew, dialog, box);
+                    String field = fields[w];
+                    switch (field) {
+                        case "Title":
+                            askSmartOperator("title", false, name, draft, isNew, dialog, box);
+                            break;
+                        case "Artist":
+                            askSmartOperator("artist", false, name, draft, isNew, dialog, box);
+                            break;
+                        case "Album":
+                            askSmartOperator("album", false, name, draft, isNew, dialog, box);
+                            break;
+                        case "Folder":
+                            askSmartOperator("folder", false, name, draft, isNew, dialog, box);
+                            break;
+                        case "Album artist":
+                            askSmartOperator("albumArtist", false,
+                                    name, draft, isNew, dialog, box);
+                            break;
+                        case "Format":
+                            askSmartOperator("format", false, name, draft, isNew, dialog, box);
+                            break;
+                        case "Year":
+                            askSmartOperator("year", true, name, draft, isNew, dialog, box);
+                            break;
+                        case "Duration":
+                            askSmartOperator("duration", true, name, draft, isNew, dialog, box);
+                            break;
+                        case "Play count":
+                            askSmartOperator("playCount", true,
+                                    name, draft, isNew, dialog, box);
+                            break;
+                        case "Bitrate":
+                            askSmartOperator("bitrate", true, name, draft, isNew, dialog, box);
+                            break;
+                        case "Sample rate":
+                            askSmartOperator("sampleRate", true,
+                                    name, draft, isNew, dialog, box);
+                            break;
+                        case "Date added":
+                            askSmartValue("added", "within", name, draft, isNew, dialog, box);
+                            break;
+                        case "Last played":
+                            new AlertDialog.Builder(this).setTitle("Last played")
+                                    .setItems(new String[]{
+                                            "Played in the last N days",
+                                            "Not played in the last N days"}, (d2, w2) -> {
+                                        askSmartValue("lastPlayed",
+                                                w2 == 0 ? "within" : "notWithin",
+                                                name, draft, isNew, dialog, box);
+                                    }).show();
+                            break;
+                        case "Favourite":
+                            draft.add(new SmartPlaylists.Rule("favorite", "is", "true"));
+                            renderSmartRules(box, name, draft, isNew, dialog);
+                            break;
+                        case "Played":
+                            new AlertDialog.Builder(this).setTitle("Played")
+                                    .setItems(new String[]{"Played", "Never played"}, (d2, w2) -> {
+                                        draft.add(new SmartPlaylists.Rule("played",
+                                                w2 == 0 ? "is" : "isNot", "true"));
+                                        renderSmartRules(box, name, draft, isNew, dialog);
+                                    }).show();
+                            break;
+                        default:
+                            break;
                     }
                 }).show();
     }
@@ -2608,22 +2675,31 @@ public class MainActivity extends Activity {
     private void askSmartValue(final String field, final String op, final String name,
                                final List<SmartPlaylists.Rule> draft, final boolean isNew,
                                final AlertDialog dialog, final LinearLayout box) {
+        final boolean decimal = "sampleRate".equals(field);
+        final boolean numeric = decimal || "year".equals(field) || "duration".equals(field)
+                || "playCount".equals(field) || "bitrate".equals(field)
+                || "added".equals(field) || "lastPlayed".equals(field);
         final EditText input = new EditText(this);
         input.setTextColor(Theme.textPrimary());
         input.setHint("year".equals(field) ? "Year"
                 : "duration".equals(field) ? "Minutes"
-                : "added".equals(field) ? "Days" : "Text");
-        if (!"title".equals(field) && !"artist".equals(field)
-                && !"album".equals(field) && !"folder".equals(field)) {
-            input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+                : "playCount".equals(field) ? "Times played"
+                : "added".equals(field) || "lastPlayed".equals(field) ? "Days"
+                : "bitrate".equals(field) ? "kbps"
+                : "sampleRate".equals(field) ? "kHz"
+                : "format".equals(field) ? "FLAC, MP3…" : "Text");
+        if (numeric) {
+            input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                    | (decimal ? android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL : 0));
         }
         new AlertDialog.Builder(this).setTitle("Value").setView(input)
                 .setPositiveButton("Add", (d, w) -> {
                     String value = input.getText().toString().trim();
                     if (value.isEmpty()) { toast("Enter a value"); return; }
-                    if (input.getInputType() == android.text.InputType.TYPE_CLASS_NUMBER) {
+                    if (numeric) {
                         try {
-                            Integer.parseInt(value);
+                            if (decimal) Float.parseFloat(value);
+                            else Integer.parseInt(value);
                         } catch (NumberFormatException e) {
                             toast("Enter a number");
                             return;
@@ -2900,6 +2976,7 @@ public class MainActivity extends Activity {
                 List<ParametricEq.Band> copy = new ArrayList<>(service.eqBands());
                 if (index < copy.size()) copy.remove(index);
                 service.setEqBands(copy);
+                service.setEqProfileName(null);
                 renderParametricBands();
             });
             row.addView(remove);
@@ -2953,6 +3030,7 @@ public class MainActivity extends Activity {
                                             bands.add(band);
                                         }
                                         service.setEqBands(bands);
+                                        service.setEqProfileName(null);
                                         service.setEqParametric(true);
                                         service.setEqEnabled(true);
                                         renderParametricBands();
@@ -3002,6 +3080,71 @@ public class MainActivity extends Activity {
         intent.setType("*/*");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         startActivityForResult(intent, REQ_AUTOEQ);
+    }
+
+    private void showEqProfiles() {
+        if (service == null) return;
+        final List<String> names = eqProfiles.names();
+        if (names.isEmpty()) {
+            toast("No saved EQ profiles");
+            return;
+        }
+        final List<String> options = new ArrayList<>(names);
+        options.add("Delete a profile…");
+        new AlertDialog.Builder(this).setTitle("EQ profiles")
+                .setItems(options.toArray(new String[0]), (d, w) -> {
+                    if (w == names.size()) {
+                        deleteEqProfile(names);
+                        return;
+                    }
+                    String name = names.get(w);
+                    EqProfiles.Profile profile = eqProfiles.load(name);
+                    if (profile == null) return;
+                    service.setEqBands(profile.bands);
+                    service.setPreamp(profile.preampDb);
+                    service.setEqParametric(true);
+                    service.setEqEnabled(true);
+                    service.setEqProfileName(name);
+                    toast("Loaded " + name);
+                }).show();
+    }
+
+    private void deleteEqProfile(final List<String> names) {
+        new AlertDialog.Builder(this).setTitle("Delete profile")
+                .setItems(names.toArray(new String[0]), (d, w) -> {
+                    final String name = names.get(w);
+                    new AlertDialog.Builder(this)
+                            .setMessage("Delete \"" + name + "\"?")
+                            .setPositiveButton("Delete", (d2, w2) -> {
+                                eqProfiles.delete(name);
+                                if (name.equals(service.eqProfileName()))
+                                    service.setEqProfileName(null);
+                                toast("Profile deleted");
+                            })
+                            .setNegativeButton("Cancel", null).show();
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void askSaveEqProfile() {
+        if (service == null) return;
+        if (service.eqBands().isEmpty()) {
+            toast("Add or import bands first");
+            return;
+        }
+        final EditText input = new EditText(this);
+        input.setTextColor(Theme.textPrimary());
+        input.setHint("Profile name");
+        if (service.eqProfileName() != null) input.setText(service.eqProfileName());
+        new AlertDialog.Builder(this).setTitle("Save EQ profile").setView(input)
+                .setPositiveButton("Save", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) { toast("Enter a name"); return; }
+                    eqProfiles.save(name, service.eqBands(), service.preampDb());
+                    service.setEqProfileName(name);
+                    toast("Saved " + name);
+                })
+                .setNegativeButton("Cancel", null).show();
     }
 
     private void findDuplicates() {
@@ -3247,9 +3390,17 @@ public class MainActivity extends Activity {
                 preset.setAlpha(graphicOn ? 1f : 0.35f);
             }
             int count = service.eqBands().size();
-            parametricSummary.setText(count == 0
-                    ? "No bands yet — edit or import an AutoEQ profile"
-                    : count + (count == 1 ? " band" : " bands") + " · replaces the graphic bands");
+            String profile = service.eqProfileName();
+            if (count == 0) {
+                parametricSummary.setText("No bands yet — edit or import an AutoEQ profile");
+            } else if (profile != null) {
+                parametricSummary.setText(profile + " · " + count
+                        + (count == 1 ? " band" : " bands"));
+            } else {
+                parametricSummary.setText("Custom · " + count
+                        + (count == 1 ? " band" : " bands")
+                        + " · replaces the graphic bands");
+            }
         };
         final Runnable syncMode = syncEqMode;
         parametric.setOnCheckedChangeListener((b, on) -> {
@@ -3269,8 +3420,17 @@ public class MainActivity extends Activity {
             dialog.dismiss();
             importAutoEq();
         }));
+        eqToolRow.addView(chip("Profiles", false, v -> {
+            dialog.dismiss();
+            showEqProfiles();
+        }));
+        eqToolRow.addView(chip("Save profile", false, v -> {
+            dialog.dismiss();
+            askSaveEqProfile();
+        }));
         eqToolRow.addView(chip("Clear bands", false, v -> {
             service.setEqBands(new ArrayList<>());
+            service.setEqProfileName(null);
             parametric.setChecked(false);
             syncMode.run();
             toast("Parametric bands cleared");
@@ -3774,11 +3934,17 @@ public class MainActivity extends Activity {
                 if (profile.hasPreamp) service.setPreamp(profile.preampDb);
                 service.setEqParametric(true);
                 service.setEqEnabled(true);
+                String profileName = stripExtension(displayName(uri)).trim();
+                if (!profileName.isEmpty()) {
+                    eqProfiles.save(profileName, profile.bands, profile.preampDb);
+                    service.setEqProfileName(profileName);
+                }
                 toast("Imported " + profile.bands.size() + " bands"
                         + (profile.hasPreamp
                         ? String.format(java.util.Locale.US, " · preamp %+.1f dB",
                         profile.preampDb)
-                        : ""));
+                        : "")
+                        + (profileName.isEmpty() ? "" : " · saved as " + profileName));
             } else if (req == REQ_EXPORT_M3U) {
                 if (pendingExportSongs == null) return;
                 try (OutputStream os = getContentResolver().openOutputStream(uri)) {
@@ -3937,10 +4103,7 @@ public class MainActivity extends Activity {
         applyVisualizerState();
         if (favoriteButton != null) {
             boolean fav = s != null && favorites.contains(s.path);
-            favoriteButton.setText(fav ? "♥ Saved" : "♥ Favorite");
-            favoriteButton.setTag(fav);
-            favoriteButton.setBackground(Glass.chip(fav, currentAccent));
-            favoriteButton.setTextColor(Theme.chipText(fav));
+            applyFavoriteButton(fav, currentAccent);
         }
         if (visualizer != null) visualizer.setPlaying(visualizerOn && playing
                 && playerOverlay.getVisibility() == View.VISIBLE);

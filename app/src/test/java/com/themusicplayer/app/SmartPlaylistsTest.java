@@ -14,6 +14,12 @@ public class SmartPlaylistsTest {
                 "/storage/emulated/0/Music/Test Album/01 - Amber.wav", 30000L);
     }
 
+    private static Song richSong() {
+        return new Song(2L, "Lossless", "Test Artist", "Test Album", "Album Owner",
+                "/storage/emulated/0/Music/Test Album/lossless.flac", 300000L,
+                1, 1, 2020, 0L, -1, -1, null, "FLAC", 900, 44100);
+    }
+
     @Test public void textContainsAndEquals() {
         assertTrue(SmartPlaylists.matches(song(),
                 new SmartPlaylists.Rule("title", "contains", "amber"), false, 0));
@@ -53,6 +59,51 @@ public class SmartPlaylistsTest {
         assertFalse(SmartPlaylists.matches(s, Arrays.asList(
                 new SmartPlaylists.Rule("title", "contains", "amber"),
                 new SmartPlaylists.Rule("artist", "contains", "nope")), false, 0));
+    }
+
+    @Test public void formatBitrateAndSampleRateRules() {
+        Song s = richSong();
+        assertTrue(SmartPlaylists.matches(s,
+                new SmartPlaylists.Rule("format", "equals", "flac"), false, 0));
+        assertTrue(SmartPlaylists.matches(s,
+                new SmartPlaylists.Rule("bitrate", "atLeast", "800"), false, 0));
+        assertFalse(SmartPlaylists.matches(s,
+                new SmartPlaylists.Rule("bitrate", "atMost", "320"), false, 0));
+        assertTrue(SmartPlaylists.matches(s,
+                new SmartPlaylists.Rule("sampleRate", "atLeast", "44.1"), false, 0));
+        assertTrue(SmartPlaylists.matches(s,
+                new SmartPlaylists.Rule("sampleRate", "equals", "44.1"), false, 0));
+        assertFalse(SmartPlaylists.matches(s,
+                new SmartPlaylists.Rule("sampleRate", "atLeast", "96"), false, 0));
+    }
+
+    @Test public void playCountAndLastPlayedRules() {
+        Song s = song();
+        long tenDaysAgo = System.currentTimeMillis() - 10L * 86400000L;
+        assertTrue(SmartPlaylists.matches(s,
+                new SmartPlaylists.Rule("playCount", "atLeast", "3"),
+                false, 3, tenDaysAgo));
+        assertFalse(SmartPlaylists.matches(s,
+                new SmartPlaylists.Rule("playCount", "atLeast", "5"),
+                false, 3, tenDaysAgo));
+        assertTrue(SmartPlaylists.matches(s,
+                new SmartPlaylists.Rule("lastPlayed", "within", "30"),
+                false, 1, tenDaysAgo));
+        assertFalse(SmartPlaylists.matches(s,
+                new SmartPlaylists.Rule("lastPlayed", "notWithin", "30"),
+                false, 1, tenDaysAgo));
+        assertTrue(SmartPlaylists.matches(s,
+                new SmartPlaylists.Rule("lastPlayed", "notWithin", "5"),
+                false, 1, tenDaysAgo));
+        assertTrue(SmartPlaylists.matches(s,
+                new SmartPlaylists.Rule("lastPlayed", "notWithin", "30"), false, 0, 0L));
+    }
+
+    @Test public void albumArtistRule() {
+        assertTrue(SmartPlaylists.matches(richSong(),
+                new SmartPlaylists.Rule("albumArtist", "contains", "owner"), false, 0));
+        assertFalse(SmartPlaylists.matches(richSong(),
+                new SmartPlaylists.Rule("albumArtist", "equals", "someone else"), false, 0));
     }
 
     @Test public void emptyRuleListMatchesNothing() {

@@ -94,7 +94,8 @@ public final class CueLibrary {
                     cueId(audio.path, start),
                     title, artist, album, albumArtist, audio.path,
                     end - start, number, 1, year, audio.dateAddedMs,
-                    start, end, key));
+                    start, end, key,
+                    audio.format, audio.bitrateKbps, audio.sampleRateHz));
         }
         return out;
     }

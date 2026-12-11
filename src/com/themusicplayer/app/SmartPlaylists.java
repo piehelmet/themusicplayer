@@ -37,6 +37,18 @@ public final class SmartPlaylists {
                     return "Duration " + symbol(op) + " " + value + " min";
                 case "year":
                     return "Year " + symbol(op) + " " + value;
+                case "playCount":
+                    return "Play count " + symbol(op) + " " + value;
+                case "lastPlayed":
+                    return ("notWithin".equals(op) ? "Not played in the last " : "Played in the last ")
+                            + value + " days";
+                case "format":
+                    return "Format " + ("equals".equals(op) ? "is " : "contains ")
+                            + value.toUpperCase(Locale.ROOT);
+                case "bitrate":
+                    return "Bitrate " + symbol(op) + " " + value + " kbps";
+                case "sampleRate":
+                    return "Sample rate " + symbol(op) + " " + value + " kHz";
                 default:
                     return label(field) + ("equals".equals(op) ? " is " : " contains ")
                             + "\"" + value + "\"";
@@ -110,16 +122,26 @@ public final class SmartPlaylists {
         } catch (Exception ignored) {}
     }
 
-    /** True when the song satisfies every rule (an empty list matches everything). */
+    /** True when the song satisfies every rule (an empty list matches nothing). */
     public static boolean matches(Song song, List<Rule> rules, boolean favorite, int playCount) {
+        return matches(song, rules, favorite, playCount, 0L);
+    }
+
+    public static boolean matches(Song song, List<Rule> rules, boolean favorite,
+                                  int playCount, long lastPlayedMs) {
         if (song == null || rules == null) return false;
         for (Rule rule : rules) {
-            if (!matches(song, rule, favorite, playCount)) return false;
+            if (!matches(song, rule, favorite, playCount, lastPlayedMs)) return false;
         }
         return !rules.isEmpty();
     }
 
     public static boolean matches(Song song, Rule rule, boolean favorite, int playCount) {
+        return matches(song, rule, favorite, playCount, 0L);
+    }
+
+    public static boolean matches(Song song, Rule rule, boolean favorite,
+                                  int playCount, long lastPlayedMs) {
         if (song == null || rule == null) return false;
         switch (rule.field) {
             case "title":
@@ -130,13 +152,33 @@ public final class SmartPlaylists {
                 return text(song.album, rule.op, rule.value);
             case "folder":
                 return text(song.folder, rule.op, rule.value);
+            case "albumArtist":
+                return text(song.albumArtistLabel(), rule.op, rule.value);
             case "year":
                 return number(song.year, rule.op, rule.value);
             case "duration":
                 return number((int) (song.durationMs / 60000L), rule.op, rule.value);
+            case "playCount":
+                return number(playCount, rule.op, rule.value);
+            case "bitrate":
+                return number(song.bitrateKbps, rule.op, rule.value);
+            case "sampleRate":
+                return decimal(song.sampleRateHz / 1000f, rule.op, rule.value);
+            case "format":
+                return text(song.format, rule.op, rule.value);
             case "added": {
                 if (song.dateAddedMs <= 0) return false;
                 long days = (System.currentTimeMillis() - song.dateAddedMs) / 86400000L;
+                return days <= parseInt(rule.value, -1);
+            }
+            case "lastPlayed": {
+                if ("notWithin".equals(rule.op)) {
+                    if (lastPlayedMs <= 0) return true;
+                    long days = (System.currentTimeMillis() - lastPlayedMs) / 86400000L;
+                    return days > parseInt(rule.value, -1);
+                }
+                if (lastPlayedMs <= 0) return false;
+                long days = (System.currentTimeMillis() - lastPlayedMs) / 86400000L;
                 return days <= parseInt(rule.value, -1);
             }
             case "favorite":
@@ -162,6 +204,18 @@ public final class SmartPlaylists {
         return actual == target;
     }
 
+    private static boolean decimal(float actual, String op, String expected) {
+        float target;
+        try {
+            target = Float.parseFloat(expected == null ? "" : expected.trim());
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        if ("atLeast".equals(op)) return actual >= target - 0.01f;
+        if ("atMost".equals(op)) return actual <= target + 0.01f;
+        return Math.abs(actual - target) < 0.01f;
+    }
+
     private static int parseInt(String value, int fallback) {
         try {
             return Integer.parseInt(value == null ? "" : value.trim());
@@ -178,6 +232,12 @@ public final class SmartPlaylists {
             case "year": return "Year";
             case "duration": return "Duration";
             case "added": return "Added";
+            case "playCount": return "Play count";
+            case "lastPlayed": return "Last played";
+            case "format": return "Format";
+            case "bitrate": return "Bitrate";
+            case "sampleRate": return "Sample rate";
+            case "albumArtist": return "Album artist";
             case "favorite": return "Favourite";
             case "played": return "Played";
             default: return "Title";

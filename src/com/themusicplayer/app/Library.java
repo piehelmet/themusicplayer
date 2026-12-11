@@ -47,7 +47,12 @@ public final class Library {
 
     private Library() {}
 
-    public static List<Song> load(Context context) {
+    public static List<Song> load(Context context) { return load(context, true); }
+
+    /** Lightweight scan for media browsing; skips bitrate/format/sample-rate columns. */
+    public static List<Song> loadBasic(Context context) { return load(context, false); }
+
+    private static List<Song> load(Context context, boolean extended) {
         String base = MediaStore.Audio.Media.IS_MUSIC + " != 0 AND " +
                 MediaStore.Audio.Media.DURATION + " >= " + MIN_TRACK_MS;
         StringBuilder selection = new StringBuilder(base)
@@ -68,22 +73,29 @@ public final class Library {
                     .append(" IS NULL OR ").append(MediaStore.Audio.Media.IS_RECORDING).append(" = 0)");
         }
         try {
-            return query(context, selection.toString(), true);
+            return query(context, selection.toString(), true, extended);
         } catch (Exception ignored) {
             // Some OEM MediaStore providers reject newer flag columns; fall back to
             // the essential filter and base projection so the library still loads.
             try {
-                return query(context, base, false);
+                return query(context, base, false, extended);
             } catch (Exception alsoIgnored) {
-                return new ArrayList<>();
+                if (!extended) return new ArrayList<>();
+                try {
+                    return query(context, base, false, false);
+                } catch (Exception thirdIgnored) {
+                    return new ArrayList<>();
+                }
             }
         }
     }
 
-    private static List<Song> query(Context context, String selection, boolean modernColumns) {
+    private static List<Song> query(Context context, String selection, boolean modernColumns,
+                                     boolean extended) {
         List<Song> out = new ArrayList<>();
         org.json.JSONObject edits = TagEdits.all(context);
         boolean modern = modernColumns && Build.VERSION.SDK_INT >= 30;
+        boolean api31 = modernColumns && Build.VERSION.SDK_INT >= 31;
         List<String> cols = new ArrayList<>();
         cols.add(MediaStore.Audio.Media._ID);
         cols.add(MediaStore.Audio.Media.TITLE);
@@ -94,10 +106,15 @@ public final class Library {
         cols.add(MediaStore.Audio.Media.TRACK);
         cols.add(MediaStore.Audio.Media.YEAR);
         cols.add(MediaStore.Audio.Media.DATE_ADDED);
+        if (extended) {
+            cols.add(MediaStore.Audio.Media.BITRATE);
+            cols.add(MediaStore.Audio.Media.MIME_TYPE);
+        }
         if (modern) {
             cols.add(MediaStore.Audio.Media.ALBUM_ARTIST);
             cols.add(MediaStore.Audio.Media.DISC_NUMBER);
         }
+        if (extended && api31) cols.add(MediaStore.Audio.Media.SAMPLERATE);
         String[] projection = cols.toArray(new String[0]);
         try (Cursor c = context.getContentResolver().query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -114,6 +131,10 @@ public final class Library {
             int iAdded = c.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED);
             int iAlbumArtist = modern ? c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST) : -1;
             int iDisc = modern ? c.getColumnIndex(MediaStore.Audio.Media.DISC_NUMBER) : -1;
+            int iBitrate = extended ? c.getColumnIndex(MediaStore.Audio.Media.BITRATE) : -1;
+            int iMime = extended ? c.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE) : -1;
+            int iSample = extended && api31
+                    ? c.getColumnIndex(MediaStore.Audio.Media.SAMPLERATE) : -1;
             while (c.moveToNext()) {
                 String path = c.getString(iPath);
                 String title = c.getString(iTitle);
@@ -149,6 +170,9 @@ public final class Library {
                     if (edit.has(MediaStore.Audio.Media.DISC_NUMBER))
                         disc = edit.optInt(MediaStore.Audio.Media.DISC_NUMBER, disc);
                 }
+                int bitrate = intAt(c, iBitrate);
+                int sampleRate = intAt(c, iSample);
+                String mime = iMime < 0 ? null : c.getString(iMime);
                 out.add(new Song(
                         c.getLong(iId),
                         title,
@@ -160,10 +184,32 @@ public final class Library {
                         track,
                         disc,
                         year,
-                        added));
+                        added,
+                        -1, -1, null,
+                        formatFor(mime, path),
+                        bitrate > 0 ? Math.round(bitrate / 1000f) : 0,
+                        sampleRate));
             }
         }
         return out;
+    }
+
+    private static String formatFor(String mime, String path) {
+        String m = mime == null ? "" : mime.toLowerCase(Locale.ROOT);
+        if (m.contains("flac")) return "FLAC";
+        if (m.contains("mpeg") || m.contains("mp3")) return "MP3";
+        if (m.contains("mp4") || m.contains("m4a") || m.contains("aac")) return "AAC";
+        if (m.contains("x-wav") || m.contains("wav")) return "WAV";
+        if (m.contains("opus")) return "OPUS";
+        if (m.contains("ogg") || m.contains("vorbis")) return "OGG";
+        if (m.contains("amr")) return "AMR";
+        if (m.contains("midi")) return "MIDI";
+        if (m.contains("ape")) return "APE";
+        if (m.contains("wavpack") || m.contains("wv")) return "WAVPACK";
+        String name = path == null ? "" : new File(path).getName();
+        int dot = name.lastIndexOf('.');
+        return dot > 0 && dot + 1 < name.length()
+                ? name.substring(dot + 1).toUpperCase(Locale.ROOT) : "AUDIO";
     }
 
     private static int intAt(Cursor c, int index) {
