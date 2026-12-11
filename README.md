@@ -17,7 +17,8 @@ Package: `com.themusicplayer.app` · minSdk 23 · targetSdk 34
 
 Tagged builds with attached APKs are on the [GitHub Releases page](../../releases):
 
-- **v6.11.6** (latest) - fixes the widget chevrons: rewind now points left and skip points right
+- **v6.11.7** (latest) - visualizer polish: bars now spread across the full width instead of bunching at the left edge, use a soft vertical fade and rounder caps, and the animation loops seamlessly. Visual behaviour and the off-by-default setting are unchanged
+- **v6.11.6** - fixes the widget chevrons: rewind now points left and skip points right
 - **v6.11.5** - widget transport refinements: previous/next use double-chevron skip icons, play/pause sits on a translucent disc, and all three circular outlines are tinted with the current accent colour
 - **v6.11.4** - the widget's transport controls now match the in-app player: a filled accent play/pause disc with an on-accent glyph, and outlined circular previous/next buttons
 - **v6.11.3** - **album-art widget**: the home-screen widget is now built around the cover itself — the artwork fills the whole card behind a gradient scrim, with title/artist, a progress line with elapsed and duration, and large previous/play/next controls. A solid white play disc stays legible over any cover, and separate wide (4×2), square (2×2) and compact (3×1) layouts are chosen automatically, so it looks right at every size and can be resized down to two cells
@@ -88,7 +89,7 @@ suffix (for example `6.5.1-dev`).
 - Animated ambient gradient that drifts and recolours from the cover art
 - Bottom-sheet player with rounded top corners, drag handle and slide-up motion
 - Large rounded cover art, accent-tinted sliders and active-row highlighting
-- **Optional spectrum visualizer**: off by default, toggle from the now-playing screen or Settings → Appearance; remembers your choice
+- **Optional spectrum visualizer**: off by default, toggle from the now-playing screen or Settings → Appearance; remembers your choice. Renders as full-width rounded bars with an accent gradient that fades towards the top
 - Active track is clearly tinted in every theme, including Ivory; device tilts no longer reset the open player or playback
 - Edge-to-edge layout with inset-aware padding, plus predictive back that closes the player or multi-select before leaving the app
 - Staggered list entrance animations, springy chip/button feedback and smooth accent crossfades
