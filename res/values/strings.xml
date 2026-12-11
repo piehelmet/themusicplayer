@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_description">Current track with artwork and transport controls</string>
+    <string name="widget_album_art">Album art</string>
+    <string name="widget_default_title">The music player</string>
+    <string name="widget_default_sub">Tap to play</string>
+    <string name="widget_prev">Previous</string>
+    <string name="widget_next">Next</string>
+    <string name="widget_play">Play</string>
+    <string name="widget_pause">Pause</string>
 </resources>

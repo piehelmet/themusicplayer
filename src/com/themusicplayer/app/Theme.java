@@ -348,7 +348,7 @@ public final class Theme {
         if (coolLight()) return 0xFF5A6473;
         if (warmLight()) return 0xFF6C6155;
         if (mode == AURORA) return 0xFF9FD8CC;
-        return 0xA9B8D8;
+        return 0xFFA9B8D8;
     }
 
     public static int muted() {
@@ -360,7 +360,7 @@ public final class Theme {
         if (coolLight()) return 0xFF8B95A5;
         if (warmLight()) return 0xFF988C7D;
         if (mode == AURORA) return 0xFF6F9E96;
-        return 0x7182A8;
+        return 0xFF7182A8;
     }
 
     public static int section() {
@@ -382,7 +382,7 @@ public final class Theme {
         if (coolLight()) return 0xFF2E7BFF;
         if (warmLight()) return 0xFF9A7642;
         if (mode == AURORA) return 0xFF7FE9CE;
-        return 0x9FB4FF;
+        return 0xFF9FB4FF;
     }
 
     public static int hint() {
@@ -394,7 +394,7 @@ public final class Theme {
         if (coolLight()) return 0xFF9AA4B2;
         if (warmLight()) return 0xFF9C9183;
         if (mode == AURORA) return 0xFF6F9E96;
-        return 0x8C9BBF;
+        return 0xFF8C9BBF;
     }
 
     public static int lyrics() {

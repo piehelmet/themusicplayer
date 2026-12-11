@@ -9,12 +9,15 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.os.Bundle;
 import android.widget.RemoteViews;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Home-screen widget: current artwork, track and transport controls. */
+import java.util.Locale;
+
+/** Home-screen widget: themed card with artwork, progress and transport controls. */
 public class MusicWidget extends AppWidgetProvider {
     private static final int FALLBACK_ACCENT = 0xFF22D3EE;
     private static final java.util.concurrent.ExecutorService ART_LOADER =
@@ -25,41 +28,71 @@ public class MusicWidget extends AppWidgetProvider {
         Song song = sessionSong(context);
         String title = song == null ? "The music player" : song.title;
         String sub = song == null ? "Tap to play" : song.artist;
-        // Never decode artwork in the widget broadcast; use the last cover, then refresh.
+        int position = prefs(context).getInt("session_position", 0);
+        int duration = song == null ? 0 : (int) Math.min(Integer.MAX_VALUE, song.durationMs);
         for (int id : ids)
-            update(context, manager, id, title, sub, false, cachedArt(), FALLBACK_ACCENT);
-        if (song != null) loadArt(context, song, title, sub, false, FALLBACK_ACCENT);
+            update(context, manager, id, title, sub, false, cachedArt(),
+                    FALLBACK_ACCENT, position, duration);
+        if (song != null)
+            loadArt(context, song, title, sub, false, FALLBACK_ACCENT, position, duration);
+    }
+
+    @Override public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager,
+                                                    int id, Bundle options) {
+        Song song = sessionSong(context);
+        String title = song == null ? "The music player" : song.title;
+        String sub = song == null ? "Tap to play" : song.artist;
+        int position = prefs(context).getInt("session_position", 0);
+        int duration = song == null ? 0 : (int) Math.min(Integer.MAX_VALUE, song.durationMs);
+        update(context, manager, id, title, sub, false, cachedArt(),
+                FALLBACK_ACCENT, position, duration);
+        if (song != null)
+            loadArt(context, song, title, sub, false, FALLBACK_ACCENT, position, duration);
     }
 
     /** Posts the text update now and the artwork once it has been decoded. */
     static void refreshAsync(Context context, Song song, String title, String sub,
-                             boolean playing, int accent) {
-        refresh(context, title, sub, playing, cachedArt(), accent);
-        if (song != null) loadArt(context, song, title, sub, playing, accent);
+                             boolean playing, int accent, int position, int duration) {
+        refresh(context, title, sub, playing, cachedArt(), accent, position, duration);
+        if (song != null) loadArt(context, song, title, sub, playing, accent, position, duration);
     }
 
     private static void loadArt(Context context, Song song, String title, String sub,
-                                boolean playing, int accent) {
+                                boolean playing, int accent, int position, int duration) {
         final Context app = context.getApplicationContext();
         ART_LOADER.execute(() -> {
             Bitmap art = artwork(app, song);
             if (art == null) return;
             Bitmap small = Bitmap.createScaledBitmap(art, 128, 128, true);
             synchronized (MusicWidget.class) { lastArt = small; }
-            refresh(app, title, sub, playing, small, accent);
+            refresh(app, title, sub, playing, small, accent, position, duration);
         });
     }
 
-    private static Bitmap cachedArt() {
-        synchronized (MusicWidget.class) { return lastArt; }
-    }
-
     static void refresh(Context context, String title, String sub, boolean playing,
-                        Bitmap art, int accent) {
+                        Bitmap art, int accent, int position, int duration) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         int[] ids = manager.getAppWidgetIds(new ComponentName(context, MusicWidget.class));
         if (ids == null || ids.length == 0) return;
-        for (int id : ids) update(context, manager, id, title, sub, playing, art, accent);
+        for (int id : ids)
+            update(context, manager, id, title, sub, playing, art, accent, position, duration);
+    }
+
+    /** Cheap partial update used by the playback tick while music is playing. */
+    static void updateProgress(Context context, int position, int duration) {
+        AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        int[] ids = manager.getAppWidgetIds(new ComponentName(context, MusicWidget.class));
+        if (ids == null || ids.length == 0) return;
+        for (int id : ids) {
+            if (layoutFor(context, manager, id) != R.layout.widget) continue;
+            RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget);
+            views.setProgressBar(R.id.widget_progress, 1000, progress(position, duration), false);
+            views.setTextViewText(R.id.widget_elapsed, time(position));
+            views.setTextViewText(R.id.widget_duration, time(duration));
+            try {
+                manager.partiallyUpdateAppWidget(id, views);
+            } catch (Exception ignored) {}
+        }
     }
 
     /** Avoids doing RemoteViews work on devices with no widget placed. */
@@ -71,26 +104,55 @@ public class MusicWidget extends AppWidgetProvider {
 
     private static void update(Context c, AppWidgetManager manager, int id,
                                String title, String sub, boolean playing,
-                               Bitmap art, int accent) {
-        RemoteViews views = new RemoteViews(c.getPackageName(), R.layout.widget);
-        views.setTextViewText(R.id.widget_title, title == null || title.isEmpty()
-                ? "The music player" : title);
-        views.setTextViewText(R.id.widget_sub, sub == null || sub.isEmpty()
-                ? "Tap to play" : sub);
-        views.setTextViewText(R.id.widget_toggle, playing ? "\u275A\u275A" : "\u25B6");
-        views.setTextColor(R.id.widget_toggle, accent == 0 ? FALLBACK_ACCENT : accent);
+                               Bitmap art, int accent, int position, int duration) {
+        int layout = layoutFor(c, manager, id);
+        RemoteViews views = new RemoteViews(c.getPackageName(), layout);
+
+        int mode = prefs(c).getInt("theme", Theme.OBSIDIAN);
+        try { Theme.set(mode); } catch (Exception ignored) {}
+        boolean light = Theme.isLight();
+        int ink = Theme.textPrimary();
+        int subColor = Theme.sub();
+        int tint = accent == 0 ? Theme.baseAccent() : accent;
+
+        views.setInt(R.id.widget_root, "setBackgroundResource",
+                light ? R.drawable.widget_bg_light : R.drawable.widget_bg);
+        views.setTextViewText(R.id.widget_title,
+                title == null || title.isEmpty() ? "The music player" : title);
+        views.setTextColor(R.id.widget_title, ink);
+        views.setTextViewText(R.id.widget_sub,
+                sub == null || sub.isEmpty() ? "Tap to play" : sub);
+        views.setTextColor(R.id.widget_sub, subColor);
+
+        views.setImageViewResource(R.id.widget_toggle,
+                playing ? R.drawable.ic_widget_pause : R.drawable.ic_widget_play);
+        views.setInt(R.id.widget_prev, "setColorFilter", ink);
+        views.setInt(R.id.widget_next, "setColorFilter", ink);
+        views.setInt(R.id.widget_toggle, "setColorFilter", tint);
+        views.setInt(R.id.widget_toggle, "setBackgroundResource",
+                light ? R.drawable.widget_control_bg_light : R.drawable.widget_control_bg);
+        views.setInt(R.id.widget_art, "setBackgroundResource",
+                light ? R.drawable.widget_art_bg_light : R.drawable.widget_art_bg);
+
         if (art != null) {
             try {
-                Bitmap scaled = Bitmap.createScaledBitmap(art, 128, 128, true);
-                views.setImageViewBitmap(R.id.widget_art, scaled);
+                views.setImageViewBitmap(R.id.widget_art, art);
             } catch (Exception e) {
-                views.setImageViewResource(R.id.widget_art, R.drawable.ic_note);
+                views.setImageViewResource(R.id.widget_art,
+                        light ? R.drawable.ic_note_dark : R.drawable.ic_note);
             }
         } else {
-            views.setImageViewResource(R.id.widget_art, R.drawable.ic_note);
+            views.setImageViewResource(R.id.widget_art,
+                    light ? R.drawable.ic_note_dark : R.drawable.ic_note);
         }
-        views.setContentDescription(R.id.widget_root,
-                title == null ? "Music player widget" : title + " — " + sub);
+
+        if (layout == R.layout.widget) {
+            views.setProgressBar(R.id.widget_progress, 1000, progress(position, duration), false);
+            views.setTextViewText(R.id.widget_elapsed, time(position));
+            views.setTextViewText(R.id.widget_duration, time(duration));
+            views.setTextColor(R.id.widget_elapsed, subColor);
+            views.setTextColor(R.id.widget_duration, subColor);
+        }
 
         int flag = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
         PendingIntent open = PendingIntent.getActivity(c, 1,
@@ -103,6 +165,32 @@ public class MusicWidget extends AppWidgetProvider {
         views.setOnClickPendingIntent(R.id.widget_toggle, pi(c, MusicService.ACTION_TOGGLE, 3));
         views.setOnClickPendingIntent(R.id.widget_next, pi(c, MusicService.ACTION_NEXT, 4));
         manager.updateAppWidget(id, views);
+    }
+
+    private static int layoutFor(Context c, AppWidgetManager manager, int id) {
+        try {
+            Bundle options = manager.getAppWidgetOptions(id);
+            int height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0);
+            return height > 0 && height < 100 ? R.layout.widget_compact : R.layout.widget;
+        } catch (Exception e) {
+            return R.layout.widget;
+        }
+    }
+
+    private static int progress(int position, int duration) {
+        if (duration <= 0) return 0;
+        long value = Math.round(1000.0 * position / duration);
+        return (int) Math.max(0, Math.min(1000, value));
+    }
+
+    private static String time(int ms) {
+        int seconds = Math.max(0, ms / 1000);
+        int hours = seconds / 3600;
+        int minutes = (seconds % 3600) / 60;
+        int secs = seconds % 60;
+        return hours > 0
+                ? String.format(Locale.US, "%d:%02d:%02d", hours, minutes, secs)
+                : String.format(Locale.US, "%d:%02d", minutes, secs);
     }
 
     private static PendingIntent pi(Context c, String action, int requestCode) {
@@ -140,5 +228,9 @@ public class MusicWidget extends AppWidgetProvider {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private static Bitmap cachedArt() {
+        synchronized (MusicWidget.class) { return lastArt; }
     }
 }

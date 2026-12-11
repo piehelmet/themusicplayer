@@ -607,6 +607,7 @@ public class MainActivity extends Activity {
         buildUi();
         setQuery(query);
         if (playerWasOpen) openPlayer();
+        if (service != null) service.notifyWidget();
         toast(Theme.name() + " theme");
     }
 

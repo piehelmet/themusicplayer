@@ -373,6 +373,8 @@ public class MusicService extends MediaBrowserServiceCompat {
             tickCount++;
             if (isPlaying() && !wakeLock.isHeld()) wakeLock.acquire(10 * 60 * 1000L);
             if (tickCount % 2 == 0) broadcast();
+            if (tickCount % 8 == 0)
+                MusicWidget.updateProgress(MusicService.this, position(), duration());
             if (needsTicker()) handler.postDelayed(this, 250);
             else tickerRunning = false;
         }
@@ -2538,13 +2540,14 @@ public class MusicService extends MediaBrowserServiceCompat {
         sendBroadcast(i);
     }
 
-    private void notifyWidget() {
+    void notifyWidget() {
         if (!MusicWidget.hasWidgets(this)) return;
         Song s = current();
         try {
             MusicWidget.refreshAsync(this, s,
                     s == null ? "The music player" : s.title,
-                    s == null ? "Nothing selected" : s.artist, isPlaying(), accent);
+                    s == null ? "Nothing selected" : s.artist, isPlaying(), accent,
+                    position(), duration());
         } catch (Exception ignored) {}
     }
 
